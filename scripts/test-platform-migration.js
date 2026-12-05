@@ -1121,11 +1121,11 @@ async function cfg(patch) { await plat.saveMigrationConfig(patch, 'test'); }
     };
     const routes = {}; const app = { get: (p, ...h) => { routes['GET ' + p] = h[h.length - 1]; }, post: (p, ...h) => { routes['POST ' + p] = h[h.length - 1]; } };
     const P = { calls: [], next: [], users: {} }; // plataforma: cola de respuestas / excepciones
-    const platF = { makeBonus: async (u, amt, d, o) => { P.calls.push({ u, amt, ref: o && o.reference }); const n = P.next.shift() || { success: true, platform: P.users[u] === 'partner' ? 'partner' : undefined }; if (n.throw) throw n.throw; return n; } };
+    const platF = { makeBonus: async (u, amt, d, o) => { P.calls.push({ u, amt, ref: o && o.reference }); const n = P.next.shift() || { success: true, platform: P.users[u] === 'partner' ? 'partner' : undefined }; if (n.flip) P.users[u] = n.flip; if (n.throw) throw n.throw; return n; } };
     const T = { tx: [], alerts: [], notes: [] };
     const ctx = {
       app, FireStreak, plat: platF, authMiddleware: null, adminMiddleware: null,
-      User: { findOne: (f) => chain(() => { const pf = P.users[Object.keys(P.users).find((n) => 'id-' + n === f.id)]; return pf ? { platform: pf } : null; }) },
+      User: { findOne: (f) => chain(() => { const pf = P.users[Object.keys(P.users).find((n) => 'id-' + n === f.id)]; return pf ? (typeof pf === 'object' ? pf : { platform: pf }) : null; }) },
       Transaction: { create: async (d) => { T.tx.push(d); } },
       _platAdminOnly: (req, res) => { if (!req.user || req.user.role !== 'admin') { res.status(403).json({ error: 'Solo el administrador general' }); return false; } return true; },
       _alertMoneyAmbiguous: async (...x) => { T.alerts.push(x); }, _emitAdminOnlyChatNote: async (...x) => { T.notes.push(x); },
@@ -1169,6 +1169,27 @@ async function cfg(patch) { await plat.saveMigrationConfig(patch, 'test'); }
     q = await claim('f1b');
     ok(q.code === 200 && fs('f1b').cashRewardHolds.length === 0 && fs('f1b').totalClaimed === 8000 && T.tx.length === txB + 1 && P.calls[P.calls.length - 1].ref === 'vip-fire-rid-f1b', 'frenado en jugaygana.io: el reclamo siguiente reintenta con la MISMA reference y lo cierra (una sola vez)');
     // excepción en la JUGAYGANA vieja: frenado, sin reintento automático
+    // (auditoría) la plataforma se lee ANTES del envío: si el usuario se MUDÓ mientras el envío estaba en vuelo, o se estaba
+    // mudando, una excepción NO puede dejar el frenado como 'partner' (el reintento "seguro" por reference pagaría de nuevo lo
+    // que pudo entrar en la vieja): queda 'unknown' ⇒ espera larga y decisión de una persona.
+    mk('f1m', 'jugaygana', 4000);
+    P.next.push({ throw: new Error('socket hang up'), flip: 'partner' });
+    q = await claim('f1m');
+    ok(q.code === 409 && fs('f1m').cashRewardHolds.length === 1 && fs('f1m').cashRewardHolds[0].platform === 'unknown',
+      'fueguito: excepción y el usuario se mudó DURANTE el envío ⇒ frenado "unknown" (antes: "partner") :: ' + JSON.stringify(fs('f1m').cashRewardHolds.map((h) => h.platform)));
+    const callsM = P.calls.length;
+    q = await claim('f1m');
+    ok(q.code === 409 && P.calls.length === callsM, 'fueguito: ese frenado "unknown" NO se reintenta solo cuando el cliente vuelve a reclamar');
+    q = await resolve('f1m', fs('f1m').cashRewardHolds[0].id, false);
+    ok(q.code === 409 && q.body.code === 'SENDING_FRESH' && /20 minutos/.test(q.body.error), 'fueguito: "no entró" de un frenado "unknown" usa la espera LARGA de la vieja (20 min)');
+    mk('f1n', { platform: 'jugaygana', platformMigrating: true }, 4100);
+    P.next.push({ throw: new Error('ETIMEDOUT') });
+    q = await claim('f1n');
+    ok(q.code === 409 && fs('f1n').cashRewardHolds[0].platform === 'unknown', 'fueguito: excepción con la mudanza EN CURSO ⇒ frenado "unknown"');
+    mk('f1o', 'partner', 4200);
+    P.next.push({ throw: new Error('ETIMEDOUT') });
+    q = await claim('f1o');
+    ok(q.code === 409 && fs('f1o').cashRewardHolds[0].platform === 'partner', 'fueguito: excepción con el usuario en la MISMA plataforma antes y después ⇒ se anota esa (sin cambios)');
     mk('f1c', 'jugaygana', 3000);
     P.next.push({ throw: new Error('ECONNRESET') });
     q = await claim('f1c');

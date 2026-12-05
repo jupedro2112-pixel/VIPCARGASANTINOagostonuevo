@@ -406,6 +406,15 @@ excepción); el resto es del motor de mudanza.
   fachada después de enviar): solo test en frío con el código real; y un reembolso que queda `verifyPending` sigue sin pantalla para
   liberarlo (pendiente de decisión del owner desde el #129d). NO probado: navegador real, nada contra las plataformas reales.
 
+**129g. Dos detalles de la auditoría del #226 de AUTOREEMBOLSOSjygactivo (2026-12-05).** (1) Fueguito: la plataforma del usuario se
+lee ANTES de enviar el premio; ante una excepción el frenado se anota con esa plataforma solo si después del envío sigue igual y no
+hay mudanza en curso, si no queda `'unknown'` (espera de 20 min y decisión de una persona, sin reintento automático). Antes se leía
+después: una mudanza terminada en el medio dejaba el frenado como `partner` y el reintento por reference podía pagar de nuevo lo que
+ya había entrado en la vieja. (2) `POST /api/admin/users`: el nombre se guarda ya recortado (se validaba con trim y se guardaba con
+los espacios). Comentario de `FIRE_HOLD_FRESH_MS` corregido (20 minutos). Test: `scripts/test-platform-migration.js` (+5 asserts de
+fueguito, fallan contra el código anterior). Los 13 `scripts/test-*.js` pasan; `node --check`, `check-tdz` y funciones duplicadas, limpio.
+Sin e2e nuevo. No cambia el panel ni la PWA (sin bump de versiones).
+
 **Riesgos conocidos (iguales a la fuente salvo el primero):**
 - Para usuarios de la VIEJA, `depositToUser` y el `creditUserBalance` histórico siguen sin devolver `ambiguous` (estado previo de este
   repo). Las ramas `ambiguous` nuevas solo se activan con usuarios mudados o con las funciones que ya verificaban.
