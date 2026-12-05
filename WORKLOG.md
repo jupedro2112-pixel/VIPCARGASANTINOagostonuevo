@@ -449,6 +449,15 @@ historial antes del arreglo quedan con el día corrido (la etiqueta dice el día
   Al aplicarlo Mongo borra las sesiones de más de 180 días y el historial de más de 2 años (lo que el diseño siempre dijo).
   El orden respecto del despliegue es indistinto. Los cálculos guardados en el historial antes del arreglo quedan con el día corrido.
 
+**129j. 🔐 Seguridad: el rol `comunidad` podía cambiar la contraseña de CUALQUIER cuenta (réplica #236 de AUTOREEMBOLSOSjygactivo).**
+`POST /api/admin/change-password` frenaba a `withdrawer` y limitaba a `depositor`, pero `comunidad` (que pasa `adminMiddleware`) no
+tenía límite: podía cambiarle la clave al admin general y entrar con ella. Ahora es una lista de permitidos: llegan admin /
+depositor / comunidad, y una cuenta que no es `role:'user'` la cambia solo el admin general. Depositor y comunidad siguen pudiendo
+resetear la clave de un cliente. Test: `node scripts/test-admin-change-password.js`. Sin front.
+**Pendiente para el owner (igual en AUTOREEMBOLSOS, auditoría del #236):** otras rutas del panel que hoy puede usar CUALQUIER rol
+(depositor / withdrawer / comunidad): `POST /api/admin/cbu` (el CBU que ven los clientes), `…/users/:id/login-without-password`,
+`…/users/:id/verify-phone`, `POST/DELETE /api/admin/commands` sobre `/sys_*`, `…/roulette/:id/retry-credit` con `force`.
+
 **129h. 🔐 Seguridad (M1): el cambio VOLUNTARIO de contraseña exige SIEMPRE la contraseña actual — también con celular nuevo + SMS y
 en la "entrada temporal"; la entrada temporal ya no le saca el celular verificado a nadie — PWA v69 (2026-12-05).** Hallazgo de la
 auditoría de la réplica del #114 en AUTOREEMBOLSOSjygactivo (allá es el #230); acá el código tenía la misma forma. Con solo un token

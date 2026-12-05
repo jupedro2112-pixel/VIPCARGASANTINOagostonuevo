@@ -15373,11 +15373,15 @@ app.post('/api/admin/change-password', authMiddleware, adminMiddleware, async (r
     // - Admin depositor: puede cambiar contraseña de usuarios pero NO de admins
     // - Admin withdrawer: NO puede cambiar contraseñas
     
-    if (adminRole === 'withdrawer') {
+    // 129j (réplica #236 de AUTOREEMBOLSOSjygactivo): la regla era una lista de PROHIBIDOS (withdrawer / depositor) y el rol
+    // `comunidad` (que entra por adminMiddleware) no estaba: podía cambiarle la contraseña a CUALQUIER cuenta, incluida la del
+    // admin general. Ahora es una lista de PERMITIDOS: `comunidad` queda igual que `depositor` (solo clientes) y la contraseña de
+    // una cuenta que no es `role:'user'` la cambia SOLO el admin general. Un rol nuevo nace sin permiso.
+    if (adminRole !== 'admin' && adminRole !== 'depositor' && adminRole !== 'comunidad') {
       return res.status(403).json({ error: 'No tienes permiso para cambiar contraseñas' });
     }
-    
-    if (adminRole === 'depositor' && user.role !== 'user') {
+
+    if (adminRole !== 'admin' && user.role !== 'user') {
       return res.status(403).json({ error: 'Solo puedes cambiar contraseñas de usuarios, no de administradores' });
     }
     
