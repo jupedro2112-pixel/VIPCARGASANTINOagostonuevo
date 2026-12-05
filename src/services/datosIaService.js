@@ -14,7 +14,21 @@ const DAY = 86400000;
 const TZ = '-03:00';
 
 // #463: Argentina es UTC−3 fijo (sin horario de verano): se calcula por desplazamiento.
-function dateKeyART(d) { const t = (d instanceof Date ? d.getTime() : new Date(d).getTime()) - 3 * 3600000; return new Date(t).toISOString().slice(0, 10); }
+// ⚠️ #129i: un texto 'YYYY-MM-DD' YA ES un día argentino: se devuelve tal cual. (`new Date('2026-12-02')` es medianoche UTC = 21:00
+// del día 1 en Argentina: pasarlo por el desplazamiento daba el día ANTERIOR — el cierre "de ayer" mostraba anteayer.)
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+function dateKeyART(d) {
+  if (typeof d === 'string' && YMD.test(d)) return d;
+  const t = (d instanceof Date ? d.getTime() : new Date(d).getTime()) - 3 * 3600000; return new Date(t).toISOString().slice(0, 10);
+}
+// #129i: fecha que llega de afuera (panel / config) → instante. 'YYYY-MM-DD' = el MEDIODÍA argentino de ese día (nunca medianoche
+// UTC). Cualquier otra cosa se interpreta como antes; lo que no es texto ni número = fecha inválida.
+function parseDay(v) {
+  if (v instanceof Date) return v;
+  const str = (typeof v === 'string' || typeof v === 'number') ? String(v).trim().slice(0, 40) : '';
+  if (!str) return new Date(NaN);
+  return YMD.test(str) ? new Date(str + 'T12:00:00.000-03:00') : new Date(str);
+}
 function bucketOfKey(k, gran) {
   if (gran === 'month') return k.slice(0, 7);
   if (gran === 'week') { const [y, m, dd] = k.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1, dd)); dt.setUTCDate(dt.getUTCDate() - ((dt.getUTCDay() + 6) % 7)); return dt.toISOString().slice(0, 10); }
@@ -495,4 +509,4 @@ async function dayTotals(models, dayKey) {
   return { dateKey: dayKey, depositos: r0(depositos), cargas, cargadores: depU.length, retiros: r0(retiros), retirosN, venta: r0(depositos - retiros), regalos: r0(regalos), neto: r0(depositos - retiros - regalos), nuevos: newSet.size, retenidos: depU.length - newSet.size, ventaNuevos: r0(depN - wdN), ventaRetenidos: r0((depositos - depN) - (retiros - wdN)), bankMovsIn: r0(bankMovsIn), payoutsPaid: r0(payoutsPaid), bankInAuto: r0(bankMovsIn), bankOutAuto: r0(Math.max(bankMovsOut, payoutsPaid)) };
 }
 
-module.exports = { analyze, compare, project, review, dailyRetained, dayTotals, dateKeyART };
+module.exports = { analyze, compare, project, review, dailyRetained, dayTotals, dateKeyART, parseDay };

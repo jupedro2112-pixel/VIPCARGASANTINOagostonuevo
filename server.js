@@ -15657,10 +15657,14 @@ async function _diaSpendByDay(from, to, campaign) {
   return { byDay, total: Math.round(total) };
 }
 async function _diaSpendFor(from, to, campaign) { return (await _diaSpendByDay(from, to, campaign)).total; }
+// #129i: TODA fecha que llega de afuera a Datos IA (panel o config guardada) pasa por acá. El panel manda 'YYYY-MM-DD' y
+// `new Date('YYYY-MM-DD')` es medianoche UTC = 21:00 del día ANTERIOR en Argentina: el análisis de un día, la comparativa y el
+// "Cierre de ayer" calculaban un día antes del pedido. 'YYYY-MM-DD' ⇒ mediodía argentino de ese día.
+const _diaDay = (v) => datosIa.parseDay(v);
 app.get('/api/admin/datos-ia/analysis', async (req, res) => {
   try {
     const q = req.query || {};
-    const to = q.to ? new Date(q.to) : new Date(); const from = q.from ? new Date(q.from) : new Date(to.getTime() - 29 * 86400000);
+    const to = q.to ? _diaDay(q.to) : new Date(); const from = q.from ? _diaDay(q.from) : new Date(to.getTime() - 29 * 86400000);
     if (isNaN(from) || isNaN(to) || from > to) return res.status(400).json({ error: 'Fechas inválidas' });
     if ((to - from) > 400 * 86400000) return res.status(400).json({ error: 'Máximo 400 días' });
     const sb = await _diaSpendByDay(from, to, q.campaign);
@@ -15704,7 +15708,7 @@ app.post('/api/admin/datos-ia/compare', async (req, res) => {
     const b = req.body || {}; let other = b.other || null;
     if (!other && b.otherId) other = ((await getConfig('otherPageStats', [])) || []).find((e) => e.id === b.otherId) || null;
     if (!other) return res.status(400).json({ error: 'Falta la otra página (entrada guardada o números)' });
-    const from = new Date(b.day || b.from || other.from), to = new Date(b.day || b.to || other.to);
+    const from = _diaDay(b.day || b.from || other.from), to = _diaDay(b.day || b.to || other.to);
     if (isNaN(from) || isNaN(to) || from > to) return res.status(400).json({ error: 'Fechas inválidas' });
     const ours = await datosIa.analyze(_datosIaModels(), { from, to, granularity: 'day', campaign: b.campaign });
     const comparison = datosIa.compare(ours, other);
@@ -15739,7 +15743,7 @@ app.get('/api/admin/datos-ia/projection', async (req, res) => {
     const to = new Date(); let from, baseMode = q.baseMode === 'dias' ? 'dias' : 'inicio';
     const st = (await getConfig('adSpendTotal', null)) || null;
     if (baseMode === 'inicio') { // #484: siempre desde que la plataforma empezó a recibir clientes (primera carga real). Una fecha más vieja se recorta a esa.
-      const fd = await _diaFirstDepositDate(); const since = st && st.since ? new Date(st.since) : null;
+      const fd = await _diaFirstDepositDate(); const since = st && st.since ? _diaDay(st.since) : null;
       from = since && !isNaN(since) ? since : (fd || new Date(to.getTime() - 29 * 86400000)); if (fd && from < fd) from = fd;
       if (to - from > 400 * 86400000) from = new Date(to.getTime() - 400 * 86400000); }
     else { const bd = Math.max(7, Math.min(400, parseInt(q.base, 10) || 30)); from = new Date(to.getTime() - (bd - 1) * 86400000); }
@@ -15769,7 +15773,8 @@ app.get('/api/admin/datos-ia/daily', async (req, res) => {
     if (!cac) { try { const st = (await getConfig('adSpendTotal', null)) || null; if (st && Number(st.amount) > 0) { const n = (await Transaction.distinct('userId', { type: 'deposit', status: { $nin: ['failed', 'cancelled'] }, 'metadata.source': { $nin: ['install_bonus', 'welcome_gift', 'payout_refund'] } })).length; if (n) cac = Math.round(Number(st.amount) / n); } } catch (_) {}
     }
     const _t0 = Date.now();
-    const out = await datosIa.dailyRetained(_datosIaModels(), { day: q.day || null, cac, ..._diaMoneyOpts(q) });
+    const day = q.day ? _diaDay(q.day) : null; if (q.day && isNaN(day)) return res.status(400).json({ error: 'Fecha inválida' }); // #129i
+    const out = await datosIa.dailyRetained(_datosIaModels(), { day, cac, ..._diaMoneyOpts(q) });
     out.ms = Date.now() - _t0; logger.info('[datos-ia] daily ' + out.dia + ' en ' + out.ms + ' ms ' + JSON.stringify(out.timings || {}));
     const params = { key: ['daily', out.dia, cac || '', _diaMoneyOpts(q).cur].join('|'), day: out.dia, cac, cur: _diaMoneyOpts(q).cur };
     const snapshotId = q.nosave ? null : await _diaSnapshot('daily', req.user.username, params, { hoy: out.hoy, porAntiguedad: out.porAntiguedad, historico: out.historico, promedio30: out.promedio30, lectura: out.lectura }, { retenidos: out.hoy.retenidos, nuevos: out.hoy.nuevos, ventaRetenidos: out.hoy.ventaRetenidos, netoRetenidos: out.hoy.netoRetenidos });

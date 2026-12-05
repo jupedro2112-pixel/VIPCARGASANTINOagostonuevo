@@ -415,6 +415,28 @@ los espacios). Comentario de `FIRE_HOLD_FRESH_MS` corregido (20 minutos). Test: 
 fueguito, fallan contra el código anterior). Los 13 `scripts/test-*.js` pasan; `node --check`, `check-tdz` y funciones duplicadas, limpio.
 Sin e2e nuevo. No cambia el panel ni la PWA (sin bump de versiones).
 
+**129i. 🧠 Datos IA calculaba el día ANTERIOR al pedido — YA ESTABA DESPLEGADO (2026-12-05) — rama `fix-datosia-dia`, sin commitear.**
+Hallazgo de la auditoría de la réplica del #116 en AUTOREEMBOLSOSjygactivo (allá #233); acá el código tenía la misma forma. El panel
+manda las fechas como `YYYY-MM-DD` y el server hacía `new Date('2026-12-02')` = medianoche UTC = **21:00 del día 1 en Argentina**;
+después el servicio lo pasaba a día argentino y quedaba el día anterior. Efecto visible: el análisis de un día mostraba el anterior
+(medido en la réplica: pidió 2026-12-02 y respondió 2026-12-01, $600 en vez de $37.000), "Últimos N días" no incluía hoy, el
+**"Cierre de ayer" mostraba anteayer**, la comparativa comparaba un día corrido y la base del panorama "desde el inicio" arrancaba un
+día antes de la fecha guardada. **No toca plata**: son solo los números que se muestran en 🧠 Datos IA; los cálculos guardados en el
+historial antes del arreglo quedan con el día corrido (la etiqueta dice el día que realmente se calculó).
+- **Arreglo:** un helper único. `datosIaService.parseDay(v)`: `YYYY-MM-DD` ⇒ mediodía ARGENTINO de ese día (`T12:00:00-03:00`);
+  cualquier otra fecha, como antes; lo que no es texto ni número ⇒ inválida. `dateKeyART('YYYY-MM-DD')` devuelve el texto tal cual.
+  En `server.js`, `_diaDay` (= `parseDay`) en TODAS las entradas de fecha de Datos IA: `/analysis` (from / to), `/compare`
+  (day / from / to y las fechas de la entrada guardada), `/projection` (`adSpendTotal.since`) y `/daily` (day; ahora una fecha
+  inválida responde 400 en vez de 500). `_diaSpendByDay` ya trabajaba por clave de día: no cambió.
+- **Test nuevo:** `node scripts/test-datos-ia-day.js` (18): rutas REALES recortadas + servicio REAL (sin dobles de `analyze`) sobre
+  una base en memoria (`scripts/_mini-mongo.js`, helper, no es un test), fechas como las manda el panel, montos contra la cuenta a
+  mano, bordes 23:30 y 00:10 hora argentina. Control por mutación: 5 de 5 detectadas. Los 15 `scripts/test-*.js` pasan; `node --check`,
+  `check-tdz` y funciones duplicadas, limpio. **Sin e2e** en este repo (el e2e con mongod se corrió en la réplica, mismo servicio).
+- No se tocó el panel ni la PWA (sin bump). **Queda igual (no pedido):** los botones de rango del panel arman "hoy" con la fecha
+  UTC de la PC (`_diaD` = `toISOString`), así que entre las 21:00 y las 24:00 de Argentina "hoy" es el día siguiente; y los modelos
+  `AppSession` / `DatosIaSnapshot` declaran `index: true` + índice TTL sobre el mismo campo, con lo que el TTL no se crea (en la
+  réplica se corrigió; acá hay que decidirlo aparte porque el índice simple ya existe en producción).
+
 **129h. 🔐 Seguridad (M1): el cambio VOLUNTARIO de contraseña exige SIEMPRE la contraseña actual — también con celular nuevo + SMS y
 en la "entrada temporal"; la entrada temporal ya no le saca el celular verificado a nadie — PWA v69 (2026-12-05).** Hallazgo de la
 auditoría de la réplica del #114 en AUTOREEMBOLSOSjygactivo (allá es el #230); acá el código tenía la misma forma. Con solo un token

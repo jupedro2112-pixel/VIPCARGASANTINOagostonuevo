@@ -688,6 +688,9 @@ El backfill de `usernameLower` corre en CADA arranque (idempotente) y setea
   `otherPageStats`, `projectionCalibration`. `_diaPromoConfig` lee `getHgcashAppBonusConfig()`, `getRefundTiers()` y
   `getDailyRouletteConfig()`. `POST /api/activity/ping` (rol user) arma las sesiones y escribe `lastDevice`/`deviceIds`;
   apagado ⇒ `{ok:false, off:true}`. Cliente: `public/js/activity.js` + `window.VIP_DEVICE` (index.html).
+  **Trampa (#129i):** toda fecha que llega de afuera a Datos IA pasa por `_diaDay` (= `datosIa.parseDay`): un `YYYY-MM-DD` es el
+  mediodía argentino de ese día. Nunca `new Date('YYYY-MM-DD')` (medianoche UTC = el día anterior en Argentina). Test:
+  `node scripts/test-datos-ia-day.js` (usa `scripts/_mini-mongo.js`).
 
 ### 10.2 Historias (#117)
 
