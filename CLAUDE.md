@@ -95,6 +95,9 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
 - **Roles:** `user`, `admin` (todo), `depositor` (solo cargas), `withdrawer` (solo
   retiros), `publisher_admin` (solo crea usuarios de su publicista — lockdown via
   `PUBLISHER_ADMIN_ALLOWED_PATHS`).
+- **Cambiar la clave o el celular con solo el JWT (#129h):** fuera del cambio obligatorio (`mustChangePassword`), `/api/auth/change-password`
+  y `/change-password/pending` exigen `currentPassword` SIEMPRE (también con teléfono nuevo + OTP: ese código no prueba quién es el dueño),
+  y `/pending` no toca un celular ya verificado. No agregar una ruta que cambie clave/celular sin esa prueba. Test: `node scripts/test-change-password-guard.js`.
 - **Auth:** JWT por header Authorization O por cookie httpOnly `admin_api_session`
   (el panel admin usa cookie). Link de acceso de un solo uso `?acceso=<token>` (#112):
   sólo se guarda el hash; el canje (`POST /api/auth/access-link`) es atómico, vence a 72 h

@@ -646,11 +646,11 @@ VIP.auth = (function () {
         const skipPhoneBtn = document.getElementById('changePasswordSkipPhoneBtn');
         if (skipPhoneBtn) skipPhoneBtn.style.display = verifiedPhone ? 'none' : '';
 
-        // Campo "contraseña actual": se muestra en todo cambio VOLUNTARIO. El server
-        // la exige cuando no hay OTP de por medio (sin teléfono nuevo); si el usuario
-        // agrega un teléfono con OTP no hace falta, por eso no lleva `required`
-        // (la validación fina está en el submit). En el cambio obligatorio de
-        // primer ingreso no se pide.
+        // Campo "contraseña actual": se muestra en todo cambio VOLUNTARIO y, desde el
+        // #129h (M1), se EXIGE en todo cambio voluntario (también si se agrega un
+        // teléfono con SMS): el server la pide siempre fuera del cambio obligatorio.
+        // No lleva `required` nativo (la validación está en el submit). En el cambio
+        // obligatorio de primer ingreso no se pide.
         const currentPwGroup = document.getElementById('currentPasswordGroup');
         const currentPwInput = document.getElementById('currentPasswordInput');
         const needCurrentPw = !VIP.state.passwordChangePending;
@@ -778,10 +778,11 @@ VIP.auth = (function () {
 
         _skipPhoneOnce = false; // #114: el botón "Omitir" ya vació el teléfono; el submit sigue igual
 
-        // Cambio voluntario SIN teléfono nuevo (no hay OTP que pruebe identidad) →
-        // se exige la contraseña actual (el server lo rechaza igual si falta).
+        // Cambio voluntario → SIEMPRE con la contraseña actual (el server lo rechaza igual si
+        // falta). #129h (M1): también cuando se agrega un teléfono con SMS — el código prueba
+        // el teléfono nuevo, no que quien pide el cambio es el dueño de la cuenta.
         const currentPassword = (document.getElementById('currentPasswordInput')?.value || '');
-        if (!VIP.state.passwordChangePending && !currentPassword && (verifiedPhone || !whatsappFull)) {
+        if (!VIP.state.passwordChangePending && !currentPassword) {
             errorDiv.textContent = 'Ingresá tu contraseña actual';
             errorDiv.classList.add('show');
             return;
@@ -859,7 +860,8 @@ VIP.auth = (function () {
             _vipChangePwdPending = {
                 newPassword,
                 phone: whatsappFull,
-                closeAllSessions
+                closeAllSessions,
+                currentPassword // #129h (M1): la piden también el paso del código y la entrada temporal
             };
             const form = document.getElementById('changePasswordForm');
             const otpStep = document.getElementById('changePasswordOtpStep');
@@ -1001,6 +1003,7 @@ VIP.auth = (function () {
             closeAllSessions: _vipChangePwdPending.closeAllSessions,
             phone: _vipChangePwdPending.phone,
             otpCode: code,
+            currentPassword: _vipChangePwdPending.currentPassword,
             errorDiv: otpErr
         });
         if (verifyBtn) { verifyBtn.disabled = false; verifyBtn.textContent = '✅ Verificar y Guardar'; }
@@ -1088,7 +1091,9 @@ VIP.auth = (function () {
                     newPassword: _vipChangePwdPending.newPassword,
                     phone: _vipChangePwdPending.phone,
                     whatsapp: _vipChangePwdPending.phone,
-                    closeAllSessions: _vipChangePwdPending.closeAllSessions
+                    closeAllSessions: _vipChangePwdPending.closeAllSessions,
+                    // #129h (M1): el server la exige fuera del cambio obligatorio.
+                    currentPassword: _vipChangePwdPending.currentPassword || undefined
                 })
             });
             const data = await response.json().catch(() => ({}));
@@ -1097,6 +1102,45 @@ VIP.auth = (function () {
                 if (otpErr) {
                     otpErr.textContent = (data && data.error) || 'No se pudo completar la entrada temporal';
                     otpErr.classList.add('show');
+                }
+                return;
+            }
+
+            // #129h (M1): la cuenta ya tenía un teléfono verificado → el server cambió
+            // SOLO la contraseña y no lo tocó. No hay modo temporal ni código: se cierra
+            // como un cambio común.
+            if (data && data.phoneKept) {
+                const closedAll = !!_vipChangePwdPending.closeAllSessions;
+                VIP.state.passwordChangePending = false;
+                VIP.state.sessionPassword = _vipChangePwdPending.newPassword;
+                if (VIP.state.currentUser) {
+                    if (data.phone) VIP.state.currentUser.phone = data.phone;
+                    VIP.state.currentUser.phoneVerified = true;
+                    VIP.state.currentUser.phoneVerificationPending = false;
+                }
+                if (data.token) {
+                    VIP.state.currentToken = data.token;
+                    localStorage.setItem('userToken', data.token);
+                }
+                _vipChangePwdPending = null;
+                _stopChangePwdResendCooldown();
+                const kForm = document.getElementById('changePasswordForm');
+                const kOtp = document.getElementById('changePasswordOtpStep');
+                if (kOtp) kOtp.style.display = 'none';
+                if (kForm) kForm.style.display = '';
+                const kNp = document.getElementById('newPasswordInput');
+                if (kNp) kNp.value = '';
+                const kCp = document.getElementById('confirmPasswordInput');
+                if (kCp) kCp.value = '';
+                const kCur = document.getElementById('currentPasswordInput');
+                if (kCur) kCur.value = '';
+                VIP.ui.hideModal('changePasswordModal');
+                VIP.ui.showToast('✅ Contraseña guardada. Tu teléfono verificado sigue siendo el mismo.', 'success');
+                if (closedAll && !data.token) {
+                    setTimeout(() => {
+                        localStorage.removeItem('userToken');
+                        location.reload();
+                    }, 2000);
                 }
                 return;
             }

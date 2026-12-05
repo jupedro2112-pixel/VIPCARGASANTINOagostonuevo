@@ -5748,6 +5748,26 @@ app.post('/api/auth/change-password', authMiddleware, authLimiter, async (req, r
       return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
     }
 
+    // #129h (M1) Defensa contra robo de token: en TODO cambio que no sea el obligatorio
+    // de primer ingreso se exige la contraseña actual, ANTES de tocar nada (y antes de
+    // gastar el código SMS). Antes se salteaba cuando venía un teléfono nuevo con OTP:
+    // ese código solo prueba que quien pide el cambio tiene ESE teléfono, no que es el
+    // dueño de la cuenta (con un token robado alcanzaba para cambiar clave y teléfono).
+    if (user.mustChangePassword !== true) {
+      const currentPassword = req.body && req.body.currentPassword;
+      let currentOk = false;
+      if (currentPassword) {
+        try {
+          currentOk = await bcrypt.compare(String(currentPassword), user.password);
+        } catch (e) {
+          currentOk = false;
+        }
+      }
+      if (!currentOk) {
+        return res.status(401).json({ error: 'La contraseña actual es incorrecta', code: 'BAD_CURRENT_PASSWORD' });
+      }
+    }
+
     // Determinar si el usuario YA tiene un teléfono verificado vía OTP.
     // Solo en ese caso se permite cambiar la contraseña sin volver a verificar nada.
     const hasVerifiedPhone = !!(user.phone && user.phoneVerified === true);
@@ -5811,24 +5831,6 @@ app.post('/api/auth/change-password', authMiddleware, authLimiter, async (req, r
       user.smsConsent = true;
       // Mantener `whatsapp` sincronizado para compatibilidad con vistas que lo siguen leyendo.
       user.whatsapp = requestedPhone;
-    }
-
-    // Defensa contra robo de token: si NO es un cambio de teléfono (donde el
-    // OTP ya prueba identidad) y NO es el cambio obligatorio de primer ingreso,
-    // exigir la contraseña actual antes de permitir el cambio.
-    if (!isPhoneChange && user.mustChangePassword !== true) {
-      const currentPassword = req.body && req.body.currentPassword;
-      let currentOk = false;
-      if (currentPassword) {
-        try {
-          currentOk = await bcrypt.compare(String(currentPassword), user.password);
-        } catch (e) {
-          currentOk = false;
-        }
-      }
-      if (!currentOk) {
-        return res.status(401).json({ error: 'La contraseña actual es incorrecta', code: 'BAD_CURRENT_PASSWORD' });
-      }
     }
 
     // Asignar contraseña en texto plano; el middleware pre-save del modelo la hasheará
@@ -5937,6 +5939,11 @@ app.post('/api/auth/change-password/send-otp', authMiddleware, sensitiveLimiter,
 // estado `phoneVerificationPending: true`. Genera un `pendingAccessCode` al azar
 // (6 dígitos). El usuario puede usar la app pero NO puede retirar hasta verificar
 // el teléfono por SMS (lo exige /api/withdrawal/request).
+// #129h (M1): (a) fuera del cambio OBLIGATORIO exige la contraseña actual, igual que
+// /api/auth/change-password (antes alcanzaba un token robado para cambiar la clave);
+// (b) una cuenta con teléfono YA verificado no se toca: se cambia solo la clave y NO
+// hay modo temporal ni código (antes quedaba `phoneVerified=false` con el teléfono del
+// pedido y el `phoneKey` del anterior). Responde `phoneKept:true` en ese caso.
 app.post('/api/auth/change-password/pending', authMiddleware, authLimiter, async (req, res) => {
   try {
     const { newPassword, whatsapp, phone, closeAllSessions } = req.body;
@@ -5964,21 +5971,45 @@ app.post('/api/auth/change-password/pending', authMiddleware, authLimiter, async
       });
     }
 
-    // Código de acceso temporal al azar (6 dígitos).
-    const pendingCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    // #129h (M1): mismo bloque que /api/auth/change-password — sin la contraseña actual
+    // no se cambia nada, salvo en el cambio obligatorio de primer ingreso.
+    if (user.mustChangePassword !== true) {
+      const currentPassword = req.body && req.body.currentPassword;
+      let currentOk = false;
+      if (currentPassword) {
+        try {
+          currentOk = await bcrypt.compare(String(currentPassword), user.password);
+        } catch (e) {
+          currentOk = false;
+        }
+      }
+      if (!currentOk) {
+        return res.status(401).json({ error: 'La contraseña actual es incorrecta', code: 'BAD_CURRENT_PASSWORD' });
+      }
+    }
+
+    // #129h (M1): teléfono ya verificado ⇒ esta ruta NO lo toca (ni `phone`, ni
+    // `phoneVerified`, ni `phoneKey`, ni `whatsapp`): un número verificado solo se
+    // reemplaza con el SMS del número nuevo (ruta principal / verify-phone).
+    const keepVerifiedPhone = !!(user.phone && user.phoneVerified === true);
+
+    // Código de acceso temporal al azar (6 dígitos). Solo si queda en modo temporal.
+    const pendingCode = keepVerifiedPhone ? null : String(crypto.randomInt(0, 1000000)).padStart(6, '0');
 
     user.password = newPassword;
     user.passwordChangedAt = new Date();
     user.mustChangePassword = false;
-    user.pendingAccessCode = pendingCode;
-    // El usuario entra, pero queda con verificación de teléfono pendiente:
-    // no podrá retirar hasta verificar por SMS.
-    user.phoneVerificationPending = true;
-    user.phoneVerified = false;
-    if (requestedPhone) {
-      // Guardar el teléfono como NO verificado.
-      user.phone = requestedPhone;
-      user.whatsapp = requestedPhone;
+    if (!keepVerifiedPhone) {
+      user.pendingAccessCode = pendingCode;
+      // El usuario entra, pero queda con verificación de teléfono pendiente:
+      // no podrá retirar hasta verificar por SMS.
+      user.phoneVerificationPending = true;
+      user.phoneVerified = false;
+      if (requestedPhone) {
+        // Guardar el teléfono como NO verificado.
+        user.phone = requestedPhone;
+        user.whatsapp = requestedPhone;
+      }
     }
 
     if (closeAllSessions) {
@@ -6001,10 +6032,15 @@ app.post('/api/auth/change-password/pending', authMiddleware, authLimiter, async
     }
 
     res.json({
-      message: 'Contraseña cambiada. Entraste en modo temporal.',
-      temporaryAccess: true,
+      message: keepVerifiedPhone
+        ? 'Contraseña cambiada. Tu teléfono verificado no se modificó.'
+        : 'Contraseña cambiada. Entraste en modo temporal.',
+      temporaryAccess: !keepVerifiedPhone,
       pendingAccessCode: pendingCode,
-      phoneVerificationPending: true,
+      phoneVerificationPending: !keepVerifiedPhone,
+      phoneKept: keepVerifiedPhone,
+      phoneVerified: keepVerifiedPhone,
+      phone: keepVerifiedPhone ? user.phone : (requestedPhone || user.phone || null),
       sessionsClosed: closeAllSessions || false,
       token: freshToken
     });

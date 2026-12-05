@@ -415,6 +415,34 @@ los espacios). Comentario de `FIRE_HOLD_FRESH_MS` corregido (20 minutos). Test: 
 fueguito, fallan contra el código anterior). Los 13 `scripts/test-*.js` pasan; `node --check`, `check-tdz` y funciones duplicadas, limpio.
 Sin e2e nuevo. No cambia el panel ni la PWA (sin bump de versiones).
 
+**129h. 🔐 Seguridad (M1): el cambio VOLUNTARIO de contraseña exige SIEMPRE la contraseña actual — también con celular nuevo + SMS y
+en la "entrada temporal"; la entrada temporal ya no le saca el celular verificado a nadie — PWA v69 (2026-12-05).** Hallazgo de la
+auditoría de la réplica del #114 en AUTOREEMBOLSOSjygactivo (allá es el #230); acá el código tenía la misma forma. Con solo un token
+válido (robado) se podía dejar afuera al dueño sin saber su clave: (1) `POST /api/auth/change-password/pending` cambiaba la clave sin
+OTP ni contraseña actual también en el cambio voluntario, devolvía un código de acceso temporal y, sobre una cuenta con celular
+verificado, ponía `phoneVerified=false` y reemplazaba `phone` dejando el `phoneKey` del número anterior; (2)
+`POST /api/auth/change-password` con un teléfono nuevo + su código SMS no pedía la contraseña actual (ese código solo prueba que quien
+pide el cambio tiene ESE teléfono). **Arreglo:** en las dos rutas, si `user.mustChangePassword !== true` se exige `currentPassword`
+(mismo bloque `bcrypt.compare`, 401 `BAD_CURRENT_PASSWORD`); en la principal el chequeo va ANTES del SMS (no gasta el código). En
+`/pending`, una cuenta con celular YA verificado no se toca (se cambia solo la clave: `phoneKept:true`, sin modo temporal ni código);
+no se escribe `phoneKey` desde una ruta sin SMS porque es la clave de "un celular = una cuenta" y solo vale para un número verificado.
+**El cambio OBLIGATORIO (`mustChangePassword`: alta por agente, link de acceso) sigue igual**, con o sin celular y con entrada temporal.
+PWA (`auth.js`): "Contraseña actual" se exige en TODO cambio voluntario, se guarda en el estado pendiente y viaja en el paso del código
+y en la entrada temporal; con `phoneKept` cierra como un cambio común. Qué nota la gente: quien cambia la clave desde ⚙️ y además carga
+un celular ahora tiene que poner su contraseña actual (el campo ya estaba a la vista); con la app en caché vieja ese caso muestra "La
+contraseña actual es incorrecta" hasta recargar. Archivos: `server.js`, `public/js/auth.js`, `public/index.html` (`?v=69`),
+`public/firebase-messaging-sw.js` (v69). Test nuevo: `node scripts/test-change-password-guard.js` (ejecuta las dos rutas reales con
+dobles y recorre `auth.js` con un DOM simulado; 17 verificaciones fallan contra el código anterior). E2E en 127.0.0.1 (server real +
+mongod en memoria): 12/12 de M1. No cambia el panel (sin bump de admin-sw).
+**⚠️ Mismo escenario por otro camino, NO arreglado (decisión del owner):** `POST /api/auth/verify-phone/confirm` deja REEMPLAZAR un
+celular ya verificado por otro con solo el JWT + el SMS al número NUEVO, sin contraseña actual; con un token robado se pone un celular
+propio y después se usa "Recuperar contraseña" por SMS → dueño afuera. Arreglo sugerido: si la cuenta YA tiene un celular verificado,
+exigir la contraseña actual (o un código al celular anterior) para reemplazarlo; la primera verificación queda como está. Igual en
+AUTOREEMBOLSOS. En el cambio OBLIGATORIO la ruta principal sigue aceptando un celular nuevo con su SMS sin contraseña actual (como antes).
+**Pendiente anotado, NO tocado (#115):** si alguien VACÍA el comando `/sys_register_invite`, `_inviteOnlyBlocks` devuelve `null` y el
+modo "sólo con invitación" deja pasar a todos (y un error de base al validar también deja pasar). En AUTOREEMBOLSOS (#231) se resolvió
+usando el texto de fábrica cuando el aviso está vacío. Decisión del owner si se corrige acá.
+
 **Riesgos conocidos (iguales a la fuente salvo el primero):**
 - Para usuarios de la VIEJA, `depositToUser` y el `creditUserBalance` histórico siguen sin devolver `ambiguous` (estado previo de este
   repo). Las ramas `ambiguous` nuevas solo se activan con usuarios mudados o con las funciones que ya verificaban.

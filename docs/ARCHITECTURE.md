@@ -156,7 +156,11 @@ modelos); sus migraciones corren únicamente si algo llamara a ese connectDB.
   solo deja pasar `MUST_CHANGE_PASSWORD_ALLOWED_PATHS` (admins se auto-limpian).
 - Cambio de contraseña (`POST /api/auth/change-password`, variante temporal `/pending`):
   el teléfono es OPCIONAL (#114; solo el retiro exige `phoneVerified`). Teléfono nuevo →
-  OTP `change-password`; sin teléfono y sin `mustChangePassword` → exige `currentPassword`.
+  OTP `change-password`. **#129h:** sin `mustChangePassword`, las DOS rutas exigen `currentPassword`
+  SIEMPRE (401 `BAD_CURRENT_PASSWORD`, antes de mirar el SMS; el OTP de un teléfono nuevo no prueba
+  quién es el dueño). `/pending` no toca un celular YA verificado (cambia solo la clave,
+  `phoneKept:true`); sin celular verificado guarda el del pedido como no verificado + `pendingAccessCode`.
+  ⚠️ No agregar una ruta que cambie clave/celular con solo el JWT sin esa prueba.
   `closeAllSessions` sube `tokenVersion` Y devuelve `token` fresco para que la sesión que
   hizo el cambio siga viva (el front lo guarda; sin `token` cae al relogin).
 - Middlewares de rol: `adminMiddleware` (admin/depositor/withdrawer/comunidad),
