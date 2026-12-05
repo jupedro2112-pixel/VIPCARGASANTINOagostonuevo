@@ -434,14 +434,9 @@ contraseña actual es incorrecta" hasta recargar. Archivos: `server.js`, `public
 `public/firebase-messaging-sw.js` (v69). Test nuevo: `node scripts/test-change-password-guard.js` (ejecuta las dos rutas reales con
 dobles y recorre `auth.js` con un DOM simulado; 17 verificaciones fallan contra el código anterior). E2E en 127.0.0.1 (server real +
 mongod en memoria): 12/12 de M1. No cambia el panel (sin bump de admin-sw).
-**⚠️ Mismo escenario por otro camino, NO arreglado (decisión del owner):** `POST /api/auth/verify-phone/confirm` deja REEMPLAZAR un
-celular ya verificado por otro con solo el JWT + el SMS al número NUEVO, sin contraseña actual; con un token robado se pone un celular
-propio y después se usa "Recuperar contraseña" por SMS → dueño afuera. Arreglo sugerido: si la cuenta YA tiene un celular verificado,
-exigir la contraseña actual (o un código al celular anterior) para reemplazarlo; la primera verificación queda como está. Igual en
-AUTOREEMBOLSOS. En el cambio OBLIGATORIO la ruta principal sigue aceptando un celular nuevo con su SMS sin contraseña actual (como antes).
-**Pendiente anotado, NO tocado (#115):** si alguien VACÍA el comando `/sys_register_invite`, `_inviteOnlyBlocks` devuelve `null` y el
-modo "sólo con invitación" deja pasar a todos (y un error de base al validar también deja pasar). En AUTOREEMBOLSOS (#231) se resolvió
-usando el texto de fábrica cuando el aviso está vacío. Decisión del owner si se corrige acá.
+**Tras la auditoría independiente — mismo escenario por otro camino, ARREGLADO:** un celular YA verificado no se reemplaza desde la app: `verify-phone/send-otp` y `verify-phone/confirm` responden 403 `PHONE_ALREADY_VERIFIED` (antes de mandar / consumir el SMS). Con una sesión robada alcanzaba con verificar un número propio y después "Recuperar contraseña" por SMS dejaba afuera al dueño (el auditor lo ejecutó de punta a punta). No rompe ninguna pantalla: todas las entradas a verify-phone de la PWA son para cuentas SIN celular verificado; el que cambió de número sigue yendo a soporte, como hasta ahora. La primera verificación y la cuenta en modo temporal siguen igual. 
+**⚠️ QUEDA ABIERTO — decisión del owner:** una cuenta SIN celular verificado: con una sesión robada se le puede verificar un celular ajeno (primera verificación) y después recuperar la clave por SMS y retirar. Cerrarlo exige pedir la contraseña actual en la primera verificación (cambia tres pantallas y deja sin retiro por su cuenta a los que entran "solo con usuario"). También queda igual que antes: en el cambio OBLIGATORIO la ruta principal acepta un celular nuevo con su SMS sin contraseña actual (inherente a ese estado). Aclaración: en el cambio OBLIGATORIO por "entrada temporal" con celular ya verificado, ahora solo se cambia la clave (antes desverificaba el celular).
+**Registro por invitación (#115), arreglado de paso:** un aviso `/sys_register_invite` VACIADO en COMANDOS hacía que el modo "sólo con invitación" dejara pasar a todos; ahora cae al texto de fábrica. (Sigue igual: un error de base al validar deja pasar.)
 
 **Riesgos conocidos (iguales a la fuente salvo el primero):**
 - Para usuarios de la VIEJA, `depositToUser` y el `creditUserBalance` histórico siguen sin devolver `ambiguous` (estado previo de este

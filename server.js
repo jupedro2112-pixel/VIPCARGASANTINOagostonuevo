@@ -4623,7 +4623,8 @@ async function _inviteOnlyBlocks(referralCode, campaignCode) {
     const ref = String(referralCode || '').toUpperCase().trim(); const camp = String(campaignCode || '').toUpperCase().trim();
     if (ref && await User.exists({ referralCode: ref })) return null;
     if (camp && await Campaign.exists({ code: camp, isActive: { $ne: false } })) return null;
-    return await renderSystemCommand('/sys_register_invite', REGISTER_INVITE_DEFAULT, {});
+    // 129h: un aviso VACIADO en COMANDOS no puede abrir el registro (antes devolvía null = "puede seguir").
+    return (await renderSystemCommand('/sys_register_invite', REGISTER_INVITE_DEFAULT, {})) || REGISTER_INVITE_DEFAULT;
   } catch (_) { return null; }
 }
 app.get('/api/admin/registration-mode', authMiddleware, adminMiddleware, async (req, res) => {
@@ -6955,6 +6956,11 @@ app.post('/api/auth/verify-phone/send-otp', authMiddleware, sensitiveLimiter, sm
     // Si el usuario está intentando verificar su PROPIO número ya verificado,
     // no tiene sentido reenviar SMS — sólo le pedimos uno nuevo.
     const selfUser = await User.findOne({ id: req.user.userId }).select('phone phoneVerified').lean();
+    // 129h: un celular YA verificado no se reemplaza desde acá. Con una sesión robada alcanzaba con verificar un número
+    // propio (SMS al número NUEVO) y después "recuperar contraseña" por SMS dejaba afuera al dueño. El cambio de número va por soporte.
+    if (selfUser && selfUser.phoneVerified === true && selfUser.phone) {
+      return res.status(403).json({ error: 'Tu cuenta ya tiene un celular verificado. Para cambiarlo escribinos por el chat de soporte.', code: 'PHONE_ALREADY_VERIFIED' });
+    }
     if (selfUser && selfUser.phoneVerified === true && selfUser.phone === normalizedPhone) {
       return res.status(400).json({
         error: 'Ya tenés este número vinculado a tu cuenta. Si querés cambiarlo, ingresá uno nuevo.',
@@ -6998,6 +7004,13 @@ app.post('/api/auth/verify-phone/confirm', authMiddleware, sensitiveLimiter, asy
     const normalizedPhone = phone.trim();
     if (!validateInternationalPhone(normalizedPhone)) {
       return res.status(400).json({ error: 'Número de teléfono inválido' });
+    }
+
+    // 129h: un celular YA verificado no se reemplaza desde acá. Con una sesión robada alcanzaba con verificar un número
+    // propio (SMS al número NUEVO) y después "recuperar contraseña" por SMS dejaba afuera al dueño. El cambio de número va por soporte.
+    const _selfVp = await User.findOne({ id: req.user.userId }).select('phone phoneVerified').lean();
+    if (_selfVp && _selfVp.phoneVerified === true && _selfVp.phone) {
+      return res.status(403).json({ error: 'Tu cuenta ya tiene un celular verificado. Para cambiarlo escribinos por el chat de soporte.', code: 'PHONE_ALREADY_VERIFIED' });
     }
 
     const otpResult = await verifyOTP(normalizedPhone, otpCode, 'verify-phone');
