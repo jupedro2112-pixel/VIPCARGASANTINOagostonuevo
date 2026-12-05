@@ -7,7 +7,7 @@ const schema = new mongoose.Schema({
   userId: { type: String, required: true, index: true },
   username: { type: String, default: null },
   dateKey: { type: String, required: true, index: true },   // YYYY-MM-DD hora argentina (día de inicio)
-  startedAt: { type: Date, default: Date.now, index: true },
+  startedAt: { type: Date, default: Date.now }, // 129i: sin `index:true` (pisaba al índice TTL de abajo y las sesiones no se borraban nunca)
   lastPingAt: { type: Date, default: Date.now },
   pings: { type: Number, default: 1 },
   installed: { type: Boolean, default: false },              // app instalada (standalone)

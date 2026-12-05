@@ -5633,7 +5633,7 @@ window.datosIaGate = datosIaGate; window.loadDatosIaPin = loadDatosIaPin; window
 // #459/#461: DATOS IA — análisis (día/semana/mes), comparativa, calculador de inversión, historial + calibración
 // =====================================================================
 let _diaInited = false, _diaOthers = [], _diaHist = [], _diaLastSnapshot = null;
-const _diaD = (d) => d.toISOString().slice(0, 10);
+const _diaD = (d) => new Date(d.getTime() - 3 * 3600000).toISOString().slice(0, 10); // 129i: día en hora ARGENTINA (antes UTC: de 21 a 24 h "hoy" era mañana)
 // #477: moneda de toda la sección (pesos o USDT con la cotización guardada)
 let _diaCur = 'ars', _diaRate = 0; try { _diaCur = localStorage.getItem('dia_cur') === 'usd' ? 'usd' : 'ars'; } catch (_) {}
 const _diaM = (n) => { const v = Math.round(Number(n) || 0); if (_diaCur === 'usd' && _diaRate > 0) { const u = v / _diaRate; return 'US$ ' + (Math.abs(u) < 100 ? u.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : Math.round(u).toLocaleString('es-AR')); } return '$' + v.toLocaleString('es-AR'); };
@@ -5754,7 +5754,7 @@ async function diaCompare(mode) {
     const id = document.getElementById('opSelect').value; if (!id) { showToast('Guardá primero los números de la otra página', 'error'); return; }
     const e = _diaOthers.find(function (x) { return x.id === id; }); if (!e) return;
     let day = null;
-    if (mode === 'random') { const a = new Date(e.from).getTime(), b = new Date(e.to).getTime(); day = _diaD(new Date(a + Math.floor(Math.random() * ((b - a) / 86400000 + 1)) * 86400000)); }
+    if (mode === 'random') { const a = new Date(e.from + 'T12:00:00-03:00').getTime(), b = new Date(e.to + 'T12:00:00-03:00').getTime(); /* mediodía ART: el día al azar cae DENTRO del rango */ day = _diaD(new Date(a + Math.floor(Math.random() * ((b - a) / 86400000 + 1)) * 86400000)); }
     if (mode === 'day') { day = document.getElementById('opDay').value; if (!day) { showToast('Elegí el día', 'error'); return; } }
     const out = document.getElementById('diaCompareOut'); out.innerHTML = '<div class="dia-note">Comparando…</div>';
     try {
