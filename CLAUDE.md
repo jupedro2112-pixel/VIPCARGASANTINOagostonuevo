@@ -48,7 +48,7 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
 > (`attention` de `GET /api/admin/platform/status`) porque acá no hay Telegram. **Pendientes de decisión del owner (NO tocar sin que lo
 > pida):** (a) el registro público vincula una cuenta EXISTENTE de la JUGAYGANA vieja sin probar identidad y el login importa cuentas
 > de la vieja (el gemelo lo cerró; con la mudanza quien tome una cuenta así se lleva el saldo trasladado); (b) en la vieja
-> `depositToUser` / `withdrawFromUser` / `creditUserBalance` histórico no verifican por saldo ni devuelven `ambiguous`. Detalle en
+> `depositToUser` / `withdrawFromUser` no verifican por saldo ni devuelven `ambiguous` (`creditUserBalance` SÍ desde el #129k). Detalle en
 > `docs/ARCHITECTURE.md` §14.8–§14.9 y WORKLOG #129c.
 > **#129d:** carrera del motor corregida (escrituras condicionales + sanación, §14.10), fueguito con reference estable y auditoría 3.
 > **#129e:** auditoría 4 — invariante completo del motor (candados sin dueño, retiro que aterriza tarde) y salida a mano de los
@@ -178,8 +178,11 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
 - **Plata automática nueva → `plat.creditUserBalanceVerified`** (#129; para un usuario de la vieja es
   `jugaygana.creditUserBalanceVerified`: verifica por
   saldo, nunca reenvía a ciegas). Si devuelve `ambiguous:true`: NO liberar la reserva,
-  NO reintentar, llamar a `_alertMoneyAmbiguous`. ⚠️ `creditUserBalance` (el histórico
-  que usan reembolsos/ruleta/fueguito/bonus manual) SÍ reenvía ante HTML/timeout.
+  NO reintentar, llamar a `_alertMoneyAmbiguous`. **#129k:** `jugaygana.creditUserBalance` (reembolsos / ruleta / fueguito /
+  bonus manual) ya NO reenvía a ciegas: es la misma función que la Verified y también devuelve `ambiguous` ⇒ todo llamador de
+  `plat.creditUserBalance` / `plat.makeBonus` lo trata igual (frenar + alerta), sea de la vieja o de jugaygana.io. En un cliente de
+  plata, HTML y toda respuesta sin formato se evalúan ANTES que `isSessionError` (da true para HTML): no volver a poner "sesión
+  inválida → renovar y reenviar" primero. Test: `node scripts/test-credit-no-blind-resend.js`.
 - **Referidos** (#105): la comisión es % sobre el NETWIN y la tasa sale SIEMPRE de
   `referralTierService.resolveReferralRate(user)` (override > niveles por referidos
   activos > % plano editable). Nada de premios en plata por cantidad de referidos.

@@ -582,11 +582,12 @@ El backfill de `usernameLower` corre en CADA arranque (idempotente) y setea
   HTML sin pasar por `renderIndexHtml`.
 - **Firebase config duplicada** (index.html + firebase-messaging-sw.js) y VAPID key en
   el inline: cambiar en ambos lados.
-- **`creditUserBalance` (histórico) REENVÍA ante HTML/timeout** (hasta 3 intentos +
-  reintento inline): puede acreditar doble si JUGAYGANA procesó y respondió HTML. Lo
-  usan reembolsos, ruleta (premio cash), fueguito y el bonus manual (riesgo aceptado, #101).
-  Los lotes y el % EXTRA de la ruleta (#113) usan `creditUserBalanceVerified`. Migrar el resto es una tanda aparte (cada caller
-  tiene que aprender a manejar `ambiguous`).
+- **`creditUserBalance` ya NO reenvía a ciegas (#129k):** es la misma función que `creditUserBalanceVerified` (delega). HTML,
+  timeout, cuerpo vacío, texto plano o JSON sin `success` ni `error` ⇒ se verifica por saldo y, si no se puede confirmar,
+  `{ success:false, ambiguous:true }`; solo un JSON de rechazo por sesión renueva y reintenta sin mirar el saldo. Reembolsos, ruleta
+  (premio en plata), fueguito, bono manual y devolución de retiro ya tratan `ambiguous` (frenar + `_alertMoneyAmbiguous`). Costo: más
+  premios en verificación y unos segundos más. Antes (riesgo aceptado #101) reenviaba hasta 3 veces = regalo doble.
+  Test: `node scripts/test-credit-no-blind-resend.js`.
 - **`isSessionError()` devuelve true para HTML**: en un flujo de plata, evaluar
   `isHtmlBlocked` ANTES (si no, "renovar sesión + reenviar" es un reenvío a ciegas).
 - **Lotes con regalo (#103)**: rutas `app.get/post` SIEMPRE después de
@@ -1149,10 +1150,11 @@ El bloque de `server.js` empieza en el comentario `// #129 MUDANZA A JUGAYGANA.I
 - Saldo de un mudado trae además `available` (lo retirable con rollover): validar retiros con `plat.withdrawable(res)`.
 - Netwin de un mudado = JUGAYGANA (solo si el rango empieza antes de `platformMigratedAt` y antes del corte de §14.5) + stats de la
   nueva. Si una de las dos partes falla, falla todo.
-- **Propio de este repo — dos créditos:** `plat.creditUserBalance` (vieja → el `jugaygana.creditUserBalance` histórico, que reenvía
-  ante HTML/timeout; con `opts.noRetryAfterAmbiguous` → el verificado) y **`plat.creditUserBalanceVerified`** (vieja →
-  `jugaygana.creditUserBalanceVerified`, verifica por saldo). Para un mudado los dos terminan en `girox.creditGift`. Todo crédito
-  AUTOMÁTICO nuevo usa el Verified.
+- **Propio de este repo — dos nombres, un crédito (#129k):** `plat.creditUserBalance` (vieja → `jugaygana.creditUserBalance`) y
+  **`plat.creditUserBalanceVerified`** (vieja → `jugaygana.creditUserBalanceVerified`). Desde el #129k las dos funciones de
+  `jugaygana.js` son LA MISMA (verifican por saldo, nunca reenvían a ciegas, devuelven `ambiguous`); antes la primera era la
+  "histórica" que reenviaba ante HTML/timeout. Para un mudado los dos terminan en `girox.creditGift`. (Los comentarios de
+  `platform.js` todavía hablan de "la SIMPLE": quedaron viejos, el ruteo es el mismo.)
 - **Propio de este repo — retiro:** `jugaygana.withdrawFromUser(username, amount, desc, jugayganaUserId, opts)`; solo con
   `opts.verifyByBalance` (lo pasa el motor de mudanza) verifica por saldo ante error de red/HTML y puede devolver `ambiguous`.
   Sin esa opción se comporta como siempre.
@@ -1251,9 +1253,10 @@ References en uso: `vip-hg-<chargeKey>`, `vip-hgbono-…`, `vip-hglote-…`, `vi
   vieja con solo conocer el nombre (`jugayganaSyncStatus:'linked'`), y el login importa cuentas de la vieja. El gemelo
   AUTOREEMBOLSOSjygactivo cerró las dos cosas (registro: 400 `USERNAME_TAKEN`; vincular solo por admin). Con la mudanza, quien tome
   así una cuenta ajena se lleva el saldo que se traslada a jugaygana.io. Recomendado portarlo antes de mudar en masa.
-- **(b) Clientes de la vieja sin verificación por saldo.** `jugaygana.depositToUser`, `withdrawFromUser` (sin `verifyByBalance`) y el
-  `creditUserBalance` histórico no verifican por saldo ni devuelven `ambiguous` (el gemelo sí, su #151): un HTML / timeout se informa
-  como "falló" aunque la plata haya entrado. Solo `creditUserBalanceVerified` y el retiro del motor verifican.
+- **(b) Clientes de la vieja sin verificación por saldo.** `jugaygana.depositToUser` y `withdrawFromUser` (sin `verifyByBalance`)
+  no verifican por saldo ni devuelven `ambiguous` (el gemelo sí, su #151): un HTML / timeout / cuerpo vacío se informa como "falló"
+  aunque la plata haya entrado. Tampoco `jugayganaService.bonus` (comisión de referidos en la vieja). **`creditUserBalance` salió de
+  esta lista en el #129k** (el owner aprobó el arreglo): hoy verifican los regalos (las dos funciones) y el retiro del motor.
 
 ### 14.10 Invariante del motor, sanación y fueguito (#129d, completado en el #129e y #129f)
 

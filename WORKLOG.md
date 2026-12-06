@@ -4,7 +4,67 @@
 > commit por commit está en `git log --oneline`. Esto captura decisiones, umbrales de
 > negocio y pendientes que NO se ven leyendo el código.
 >
-> **Última actualización: 2026-12-05**
+> **Última actualización: 2026-12-06**
+
+## Sesión 2026-12-06
+
+### 129k. 🛑 Pago DOBLE de regalos en la JUGAYGANA vieja: el `creditUserBalance` histórico reenviaba a ciegas (réplica adaptada del #240 de AUTOREEMBOLSOSjygactivo)
+**Estado: rama `fix-p0`, SIN commitear ni desplegar. Toca `jugaygana.js` + comentarios de `server.js` + test nuevo. No toca `platform.js` ni la PWA.**
+
+**El defecto.** Acá había DOS funciones de regalo. `creditUserBalanceVerified` (lotes, % de la ruleta, bono general, historias,
+sorteos) ya verificaba por saldo. Pero la **histórica `creditUserBalance`** — la que usan reembolsos (diario / semanal / mensual),
+premio en plata de la ruleta y su reintento, fueguito (`makeBonus`), bono manual, bono de la carga manual y la parte bono de la
+devolución de un retiro — ante un HTML esperaba 5 s y REENVIABA, ante "sesión inválida" (`isSessionError` da true también para HTML)
+renovaba y REENVIABA, y ante un timeout o una respuesta vacía / de texto volvía a intentar: hasta 3 vueltas, todo sin mirar el saldo.
+Un `DepositMoney` procesado que contestaba HTML / vacío / cortaba la conexión entraba dos veces o más. Era el "riesgo aceptado #101" y
+el pendiente (b) del #129c; el owner aprobó cerrarlo. Medido con el test nuevo contra la versión anterior: `PAGO DOBLE: 2 depósitos aplicados`.
+
+**El arreglo (`jugaygana.js`).**
+- `creditUserBalance(username, amount, jugayganaUserId, opts)` pasa a ser **la misma función** que `creditUserBalanceVerified`
+  (delega): un solo criterio. HTML ⇒ ambiguo (se verifica por saldo; solo con "saldo sin cambios" se reenvía) · `success` · cuerpo
+  vacío / texto plano / JSON sin `success` ni `error` ⇒ ambiguo · JSON de rechazo por sesión ⇒ renovar y reintentar (único reintento
+  sin verificar) · otro rechazo JSON ⇒ fallo común. Si no puede confirmar devuelve `{ success:false, ambiguous:true }`.
+- En `creditUserBalanceVerified` (afecta a las dos): ante un HTML o un 401 / 403 la sesión se invalida para que la lectura de saldo
+  y el reintento salgan con sesión nueva (antes un HTML de sesión vencida se repetía 3 veces); con la sesión invalidada el reintento
+  no espera el backoff. Los textos de `error` que usa Sorteos (`SORTEO_CLEAN_REJECTS`) no cambiaron.
+- Diferencia chica para quien llamaba a la histórica SIN id: la búsqueda del usuario ahora es tri-estado (`lookupUserOrError`): si
+  falla la búsqueda el error dice que no se pudo buscar, en vez de "Usuario no encontrado".
+
+**Llamadores revisados (todos tratan `ambiguous` como "frenar + alerta", ya lo hacían por la rama de jugaygana.io del #129):**
+reembolsos ×3 (`server.js` ~8745 / ~8954 / ~9145: reserva conservada + `verifyPending` + `_alertMoneyAmbiguous`), bono de la carga
+manual (~9496: alerta, sin reintento), bono manual `/api/admin/bonus` (~10330: 502 + alerta), fueguito (~12758 y reintento ~12622:
+`cashRewardHolds`), devolución de retiro rechazado (~19260: alerta + nota "NO la repitas a ciegas"), ruleta (~20869 y reintento
+~21033: `credit_failed` con `VERIFICAR:` y el reintento exige `force`). No hubo que corregir ninguno; se actualizaron los tres
+comentarios de reembolsos que decían "en la vieja no devuelve `ambiguous`".
+**Límites conocidos, sin tocar:** (1) un reembolso que queda `verifyPending` sigue SIN pantalla para resolverlo (pendiente del
+#129d): ahora puede pasar también con usuarios de la vieja — se resuelve a mano en la base o por el chat del cliente (la nota 🛑
+queda en su chat). (2) Acá no hay Telegram: la alerta es la nota interna en el chat + `security_alert` a los admins conectados.
+(3) En la ruleta, una EXCEPCIÓN de `plat.creditUserBalance` se anota como fallo común (sin `VERIFICAR:`); el cliente de la vieja no
+tira después de enviar, así que hoy no abre un pago doble, pero no sigue la regla del fueguito / reembolsos.
+(4) Los comentarios de `src/services/platform.js` (~L441 y ~L451) todavía describen a `jugaygana.creditUserBalance` como "la SIMPLE /
+histórica": quedaron viejos a propósito (no se toca el motor en este cambio); el ruteo es el mismo.
+
+**Costo (decirlo claro).** (1) Más resultados **ambiguos / premios frenados** que resuelve una persona: lo que antes "se arreglaba
+solo" reenviando, ahora — si el saldo no se puede leer o se movió distinto porque el cliente está jugando — queda en verificación con
+alerta 🛑 (reembolso `verifyPending`, giro `VERIFICAR`, fueguito frenado, bono manual con error 502). (2) **Unos segundos más**: un
+HTML ya no se reenvía a los 5 s sino después de verificar (mínimo ~5,5 s; hasta ~40 s si el saldo no se deja leer; tras un timeout
+se piden 4 lecturas iguales ≈ 18 s). El cliente que reclama un reembolso / gira la ruleta espera eso con la plataforma inestable.
+
+**Revisado en los otros clientes de la vieja — INFORMADO, sin tocar (siguen siendo el pendiente (b), decisión del owner):**
+- `jugaygana.depositToUser`: no reenvía a ciegas ante HTML (lo evalúa antes que la sesión) pero **no verifica por saldo**: HTML,
+  timeout, cuerpo vacío o texto se informan como fallo LIMPIO aunque la carga haya entrado (el agente la repite ⇒ carga doble).
+- `jugaygana.withdrawFromUser` sin `verifyByBalance`: igual (solo el retiro del motor de mudanza verifica).
+- `src/services/jugayganaService.js` → `bonus()` (comisión de referidos de un usuario de la vieja): sin verificación por saldo; HTML /
+  timeout ⇒ fallo común y el pago se puede repetir aunque haya entrado; con 401 / 403 de cuerpo no reconocible reenvía una vez.
+- `jugaygana-movements.js`: `makeBonus` delega en `creditUserBalance` (cubierto). `makeDeposit` / `makeWithdrawal` no se usan para plata.
+- `jugayganaPublisherSessions.js`: solo crea usuarios.
+
+**Test nuevo:** `node scripts/test-credit-no-blind-resend.js` (el mismo archivo que en el gemelo): JUGAYGANA falsa en 127.0.0.1 que
+cuenta los `DepositMoney` recibidos y aplicados; 20 casos × las 2 funciones + control de mutación (tres copias con el defecto repuesto
+tienen que pagar doble). `JG_TEST_FILE=<copia vieja>` muestra el fallo de antes.
+
+**Despliegue:** no toca `platform.js` (sin protocolo de pausa de la mudanza). Mirar las primeras horas el log por `AMBIGUO` /
+`[verify-saldo]` y las notas 🛑 en los chats.
 
 ## Sesión 2026-12-05
 

@@ -8764,8 +8764,8 @@ app.post('/api/refunds/claim/daily', authMiddleware, async (req, res) => {
 
       if (!depositResult.success && depositResult.ambiguous) {
         // #129 (#151 del gemelo) AMBIGUO: la plataforma no confirmó. NO se libera la reserva (si se liberara, el cliente
-        // reclamaría de nuevo y podría cobrar doble). Queda marcada para verificación humana. (En la JUGAYGANA vieja de este
-        // repo `creditUserBalance` no devuelve `ambiguous`: esta rama es de los usuarios ya mudados a jugaygana.io.)
+        // reclamaría de nuevo y podría cobrar doble). Queda marcada para verificación humana. (#129k: vale para las dos plataformas —
+        // desde ese cambio el `creditUserBalance` de la JUGAYGANA vieja también verifica por saldo y devuelve `ambiguous`.)
         await RefundClaim.updateOne({ id: _refundClaimId }, { $set: { transactionId: 'VERIFICAR', verifyPending: true } }).catch(() => {});
         await _alertMoneyAmbiguous('Reembolso', userId, username, refundAmount, depositResult.error);
         return res.json({
@@ -8973,8 +8973,8 @@ app.post('/api/refunds/claim/weekly', authMiddleware, async (req, res) => {
 
       if (!depositResult.success && depositResult.ambiguous) {
         // #129 (#151 del gemelo) AMBIGUO: la plataforma no confirmó. NO se libera la reserva (si se liberara, el cliente
-        // reclamaría de nuevo y podría cobrar doble). Queda marcada para verificación humana. (En la JUGAYGANA vieja de este
-        // repo `creditUserBalance` no devuelve `ambiguous`: esta rama es de los usuarios ya mudados a jugaygana.io.)
+        // reclamaría de nuevo y podría cobrar doble). Queda marcada para verificación humana. (#129k: vale para las dos plataformas —
+        // desde ese cambio el `creditUserBalance` de la JUGAYGANA vieja también verifica por saldo y devuelve `ambiguous`.)
         await RefundClaim.updateOne({ id: _refundClaimId }, { $set: { transactionId: 'VERIFICAR', verifyPending: true } }).catch(() => {});
         await _alertMoneyAmbiguous('Reembolso', userId, username, refundAmount, depositResult.error);
         return res.json({
@@ -9164,8 +9164,8 @@ app.post('/api/refunds/claim/monthly', authMiddleware, async (req, res) => {
 
       if (!depositResult.success && depositResult.ambiguous) {
         // #129 (#151 del gemelo) AMBIGUO: la plataforma no confirmó. NO se libera la reserva (si se liberara, el cliente
-        // reclamaría de nuevo y podría cobrar doble). Queda marcada para verificación humana. (En la JUGAYGANA vieja de este
-        // repo `creditUserBalance` no devuelve `ambiguous`: esta rama es de los usuarios ya mudados a jugaygana.io.)
+        // reclamaría de nuevo y podría cobrar doble). Queda marcada para verificación humana. (#129k: vale para las dos plataformas —
+        // desde ese cambio el `creditUserBalance` de la JUGAYGANA vieja también verifica por saldo y devuelve `ambiguous`.)
         await RefundClaim.updateOne({ id: _refundClaimId }, { $set: { transactionId: 'VERIFICAR', verifyPending: true } }).catch(() => {});
         await _alertMoneyAmbiguous('Reembolso', userId, username, refundAmount, depositResult.error);
         return res.json({

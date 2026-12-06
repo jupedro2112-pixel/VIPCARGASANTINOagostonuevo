@@ -765,109 +765,15 @@ async function checkClaimedToday(username) {
 // DEPOSITAR BONUS (reembolso)
 // ============================================
 
-async function creditUserBalance(username, amount, jugayganaUserId = null) {
-  console.log(`💰 Cargando $${amount} a ${username} (individual_bonus)${jugayganaUserId ? ' [usando ID guardado]' : ''}`);
-
-  const ok = await ensureSession();
-  if (!ok) return { success: false, error: 'No hay sesión válida' };
-
-  // Si nos pasaron el jugayganaUserId desde la DB local, lo usamos directo y
-  // nos salteamos el lookup. Esto evita el modo de falla "user not found"
-  // por paginación de ShowUsers o por jerarquía de sub-agentes que el master
-  // no ve en su tree (causa documentada del bug "carga sí, bonus no" en
-  // determinados usuarios específicos). Si no viene ID, fallback al lookup
-  // tradicional para mantener compatibilidad con cualquier caller legacy.
-  let childId = jugayganaUserId;
-  if (!childId) {
-    const userInfo = await getUserInfoByName(username);
-    if (!userInfo) return { success: false, error: 'Usuario no encontrado' };
-    childId = userInfo.id;
-  }
-
-  const amountCents = Math.round(parseFloat(amount) * 100);
-
-  // Builders re-evaluables (SESSION_TOKEN puede cambiar entre intentos si
-  // renovamos la sesión a mitad de camino).
-  const buildBody = () => toFormUrlEncoded({
-    action: 'DepositMoney',
-    token: SESSION_TOKEN,
-    childid: childId,
-    amount: amountCents,
-    currency: 'ARS',
-    deposit_type: 'individual_bonus'
-  });
-  const buildHeaders = () => {
-    const h = {};
-    if (SESSION_COOKIE) h.Cookie = SESSION_COOKIE;
-    return h;
-  };
-
-  // Bug histórico: este endpoint solía tener UN solo intento + un retry de
-  // sesión inválida. Si JUGAYGANA respondía HTML/Cloudflare puntualmente, el
-  // bonus se perdía mientras la carga principal sí pasaba. Ahora hacemos 3
-  // intentos con backoff (igual patrón que depositToUser/createPlatformUser).
-  let lastError = 'desconocido';
-
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      let resp = await client.post('', buildBody(), { headers: buildHeaders() });
-      let data = parsePossiblyWrappedJson(resp.data);
-
-      // HTML/Cloudflare transitorio: esperamos 5s y reintentamos UNA vez
-      // dentro del mismo intento antes de pasar al backoff del loop.
-      if (isHtmlBlocked(data)) {
-        console.warn(`⚠️ creditUserBalance(${username}) intento ${attempt}: HTML, esperando 5s y reintentando...`);
-        await new Promise(r => setTimeout(r, 5000));
-        resp = await client.post('', buildBody(), { headers: buildHeaders() });
-        data = parsePossiblyWrappedJson(resp.data);
-        if (isHtmlBlocked(data)) {
-          lastError = 'JUGAYGANA respondió HTML/Cloudflare';
-        }
-      }
-
-      // Sesión inválida: renovar y reintentar inline.
-      if (isSessionError(data, resp.status)) {
-        console.error(`🔄 creditUserBalance(${username}) intento ${attempt}: sesión inválida, renovando...`);
-        invalidateSession();
-        const renewed = await ensureSession();
-        if (renewed) {
-          resp = await client.post('', buildBody(), { headers: buildHeaders() });
-          data = parsePossiblyWrappedJson(resp.data);
-          if (isHtmlBlocked(data)) {
-            lastError = 'JUGAYGANA respondió HTML tras renovar sesión';
-          }
-        } else {
-          lastError = 'No se pudo renovar la sesión';
-        }
-      }
-
-      if (data && data.success) {
-        if (attempt > 1) {
-          console.log(`✅ creditUserBalance(${username}) OK en intento ${attempt}/3`);
-        } else {
-          console.log(`✅ creditUserBalance(${username}) OK`);
-        }
-        return { success: true, data: data };
-      }
-
-      // Si llegamos acá, no fue success. Capturamos el error de la API para
-      // el último mensaje en caso de que todos los reintentos fallen.
-      lastError = (data && (data.error || data.message)) || lastError || 'API Error';
-      console.error(`❌ creditUserBalance(${username}) intento ${attempt}/3 falló: ${typeof data === 'string' ? data.slice(0,200) : JSON.stringify(data).slice(0,200)}`);
-    } catch (err) {
-      lastError = err.message;
-      console.error(`❌ creditUserBalance(${username}) intento ${attempt}/3 excepción: ${err.message} (code=${err.code || 'n/a'})`);
-    }
-
-    // Backoff progresivo entre intentos: 2s, 4s.
-    if (attempt < 3) {
-      const backoffMs = 2000 * attempt;
-      await new Promise(r => setTimeout(r, backoffMs));
-    }
-  }
-
-  console.error(`❌ creditUserBalance(${username}, $${amount}) AGOTÓ 3 intentos. Último error: ${lastError}`);
-  return { success: false, error: lastError };
+// #129k (réplica del #240 de AUTOREEMBOLSOSjygactivo — pago DOBLE de regalos): esta función era la "histórica": ante un HTML
+// esperaba 5 s y REENVIABA, ante "sesión inválida" (que también da true para HTML / 401 / 403) renovaba y REENVIABA, y ante un
+// timeout volvía a intentar — hasta 3 vueltas, todo A CIEGAS. Un DepositMoney que la plataforma procesó pero contestó HTML / vacío /
+// cortó la conexión entraba dos (o más) veces: reembolsos, ruleta, fueguito, bono manual, devolución de la parte bono de un retiro.
+// Ahora es la MISMA función que `creditUserBalanceVerified` (abajo): un solo criterio, verifica por saldo, nunca reenvía a ciegas y
+// devuelve `ambiguous:true` cuando no puede confirmar. Se conserva el nombre porque lo usan la fachada (`plat.creditUserBalance`)
+// y `jugaygana-movements.makeBonus`. Todo llamador tiene que tratar `ambiguous` como "frenar + `_alertMoneyAmbiguous`".
+async function creditUserBalance(username, amount, jugayganaUserId = null, opts = {}) {
+  return creditUserBalanceVerified(username, amount, jugayganaUserId, opts);
 }
 
 // ============================================================
@@ -884,12 +790,10 @@ async function creditUserBalance(username, amount, jugayganaUserId = null) {
 //       unknown     → no se pudo leer o el saldo se movió distinto (el cliente
 //                     está jugando) → NO reintentar: { success:false, ambiguous:true }
 //                     y el caller avisa "VERIFICAR" al agente.
-// Diferencia con el hermano: allá un HTML se trata primero como "sesión inválida"
-// (isSessionError incluye HTML) y se reenvía una vez tras re-loguear; acá el HTML
-// NUNCA dispara un reenvío sin verificar el saldo antes.
-// ⚠️ Hoy la usan SOLO los lotes con regalo (bono automático en la carga y regalo de
-// fichas). creditUserBalance (arriba) conserva su comportamiento histórico (reintenta
-// ante HTML) para los flujos que ya estaban en producción.
+// El HTML NUNCA dispara un reenvío sin verificar el saldo antes (el hermano tenía ese
+// defecto en su `creditUserBalance` hasta su #240).
+// #129k: desde ahora `creditUserBalance` (arriba) ES esta misma función: ya no queda un
+// camino de regalo en la JUGAYGANA vieja que reenvíe a ciegas.
 // ============================================================
 async function _readBalanceForVerify(username, attempts = 3) {
   // ShowUsers es la llamada más frágil. Hasta 3 intentos (0 / 1,5 / 3 s) antes de dar
@@ -1002,6 +906,9 @@ async function creditUserBalanceVerified(username, amount, jugayganaUserId = nul
       if (isHtmlBlocked(data)) {
         lastError = 'JUGAYGANA respondió HTML/Cloudflare';
         outcome = 'ambiguous';
+        // #129k: la sesión se invalida igual (el HTML pudo ser la pantalla de login de una sesión vencida): la lectura de saldo y
+        // un eventual reintento salen con sesión nueva. No se reenvía nada acá.
+        invalidateSession();
       } else if (data && data.success) {
         console.log(`✅ creditUserBalanceVerified(${username}) OK${attempt > 1 ? ` en intento ${attempt}/3` : ''}`);
         return { success: true, data: data };
@@ -1027,6 +934,10 @@ async function creditUserBalanceVerified(username, amount, jugayganaUserId = nul
       lastError = err.message;
       outcome = 'ambiguous';
       minStable = 4; // timeout/corte: el origen pudo quedar procesando → exigir más lecturas estables
+      // #129k: un 401 / 403 llega acá (axios tira con todo status que no sea 2xx). Sigue siendo AMBIGUO (se verifica por saldo),
+      // pero la sesión se renueva para que la lectura de saldo y un eventual reintento no salgan con un token vencido.
+      const _st = err && err.response && err.response.status;
+      if (_st === 401 || _st === 403) invalidateSession();
       console.error(`❌ creditUserBalanceVerified(${username}) intento ${attempt}/3 excepción: ${err.message} (code=${err.code || 'n/a'})`);
     }
 
@@ -1050,7 +961,7 @@ async function creditUserBalanceVerified(username, amount, jugayganaUserId = nul
       }
     }
 
-    if (attempt < 3) {
+    if (attempt < 3 && SESSION_TOKEN) { // #129k: sesión recién invalidada (rechazo JSON de sesión / HTML ya verificado) → el reintento no espera
       const backoffMs = 2000 * attempt;
       await new Promise(r => setTimeout(r, backoffMs));
     }
@@ -1812,7 +1723,7 @@ module.exports = {
   getUserNetLastMonth,
   checkClaimedToday,
   creditUserBalance,
-  /** individual_bonus SIN reenvío a ciegas: verifica por saldo y devuelve `ambiguous:true` si no puede confirmar (lotes con regalo). */
+  /** individual_bonus SIN reenvío a ciegas: verifica por saldo y devuelve `ambiguous:true` si no puede confirmar. #129k: `creditUserBalance` es esta misma función. */
   creditUserBalanceVerified,
   /** Búsqueda tri-estado (found / not_found / error): un fallo de la API NO es "no existe". #128d: faltaba exportarla. */
   lookupUserOrError,
