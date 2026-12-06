@@ -587,7 +587,12 @@ El backfill de `usernameLower` corre en CADA arranque (idempotente) y setea
   `{ success:false, ambiguous:true }`; solo un JSON de rechazo por sesión renueva y reintenta sin mirar el saldo. Reembolsos, ruleta
   (premio en plata), fueguito, bono manual y devolución de retiro ya tratan `ambiguous` (frenar + `_alertMoneyAmbiguous`). Costo: más
   premios en verificación y unos segundos más. Antes (riesgo aceptado #101) reenviaba hasta 3 veces = regalo doble.
-  Test: `node scripts/test-credit-no-blind-resend.js`.
+  **#129l:** un regalo tiene PRESUPUESTO de ~45 s de punta a punta (`CREDIT_BUDGET_MS`; agotado con un intento dudoso ⇒ `ambiguous`;
+  pasados 30 s no se reenvía) y el login tiene ENFRIAMIENTO (`LOGIN_COOLING`: tras 3 fallos, 30 s en los que `ensureSession()` devuelve
+  false al instante — vale para todo el cliente). El bonus del AGENTE en la carga manual espera como mucho `LOTE_MANUAL_WAIT_MS` y se
+  cierra en segundo plano (`_agentBonusLate`, bloque `// ===== #129l BONUS DEL AGENTE`; respuesta `bonusPending`). Límites sin
+  corregir: "aplicado tarde" (solo lo cubre `noRetryAfterAmbiguous`) y los falsos positivos / negativos de verificar por saldo
+  (WORKLOG #129l). Tests: `node scripts/test-credit-no-blind-resend.js` y `node scripts/test-agent-bonus-bounded.js`.
 - **`isSessionError()` devuelve true para HTML**: en un flujo de plata, evaluar
   `isHtmlBlocked` ANTES (si no, "renovar sesión + reenviar" es un reenvío a ciegas).
 - **Lotes con regalo (#103)**: rutas `app.get/post` SIEMPRE después de

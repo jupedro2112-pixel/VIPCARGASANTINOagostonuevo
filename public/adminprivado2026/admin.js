@@ -3329,7 +3329,13 @@ async function handleDeposit() {
         // muestra el bono REAL que informa el backend (data.generalBonus), nunca el que tipeó el cajero.
         const _gbSt = data.generalBonusStatus || null;
         const _gbRepl = Number(data.replacedAgentBonus) || 0;
-        if (data.bonusRequested === true && data.bonusApplied === false) {
+        if (data.bonusPending === true) {
+            // #129l: el bonus sigue acreditándose en segundo plano (plataforma lenta). La carga YA entró.
+            showToast(`Carga de ${formatMoney(amount)} realizada. El BONUS de ${formatMoney(bonus)} todavía se está confirmando: NO repitas ni la carga ni el bonus; el resultado aparece en una nota del chat.`, 'warning');
+        } else if (data.bonusAmbiguous === true) {
+            // #129l (#224b del gemelo): pudo haber entrado — reintentarlo podría pagarle dos veces al cliente.
+            showToast(`⚠️ Carga $${amount} OK, pero el BONUS ${formatMoney(bonus)} quedó SIN CONFIRMAR (pudo haber entrado). NO lo repitas: verificá el saldo en la plataforma.`, 'error');
+        } else if (data.bonusRequested === true && data.bonusApplied === false) {
             showToast(
                 `⚠️ Carga $${amount} OK, pero BONUS $${bonus} NO se aplicó (${data.bonusError || 'JUGAYGANA intermitente'}). Reintentá el bonus desde el botón "Bonus".`,
                 'error'

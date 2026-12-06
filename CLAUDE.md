@@ -183,6 +183,11 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   `plat.creditUserBalance` / `plat.makeBonus` lo trata igual (frenar + alerta), sea de la vieja o de jugaygana.io. En un cliente de
   plata, HTML y toda respuesta sin formato se evalúan ANTES que `isSessionError` (da true para HTML): no volver a poner "sesión
   inválida → renovar y reenviar" primero. Test: `node scripts/test-credit-no-blind-resend.js`.
+  **#129l:** ese crédito tiene un presupuesto de ~45 s (`CREDIT_BUDGET_MS`; agotado con un intento dudoso ⇒ `ambiguous`) y
+  `ensureSession()` un enfriamiento de 30 s tras 3 logins fallidos: no quitarlos sin medir. Una ruta HTTP nueva que regale DESPUÉS de
+  otra operación ya hecha (como el bonus del agente en la carga manual, bloque `// ===== #129l BONUS DEL AGENTE`, no renombrar) lo
+  espera con tope (`LOTE_MANUAL_WAIT_MS` + cierre en segundo plano) y nunca dice "reintentá" si quedó ambiguo o pendiente.
+  Test: `node scripts/test-agent-bonus-bounded.js`.
 - **Referidos** (#105): la comisión es % sobre el NETWIN y la tasa sale SIEMPRE de
   `referralTierService.resolveReferralRate(user)` (override > niveles por referidos
   activos > % plano editable). Nada de premios en plata por cantidad de referidos.

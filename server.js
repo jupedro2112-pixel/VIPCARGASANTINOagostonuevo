@@ -9478,6 +9478,7 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
       let bonusRequested = parseFloat(bonus) > 0;
       let bonusJgResult = null;
       let bonusActuallyApplied = false;
+      let _agentBonusBusy = false; // #129l: el bonus del agente sigue acreditándose en segundo plano
       // #129d (B9): la carga ya entró (y pudo haber MUDADO al cliente): los textos de acá abajo nombran SU plataforma.
       try { if (await _isPartnerUser(user.id)) _pfName = 'jugaygana.io'; } catch (_) {}
       // #127: el bono general es MAYOR que el bonus que tipeó el cajero ⇒ va el general EN LUGAR del del cajero (nunca los dos).
@@ -9493,18 +9494,105 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
         // ShowUsers (causa documentada de fallas por paginación / scoping de
         // sub-agentes). Si el usuario no tiene jugayganaUserId persistido
         // (legacy), creditUserBalance cae al lookup tradicional.
-        bonusJgResult = await plat.creditUserBalance(
+        // #129l: la CARGA ya entró. Este crédito verifica por saldo (puede tardar hasta ~45 s con la plataforma inestable) y antes
+        // se esperaba en línea SIN tope: el balanceador cortaba a los 60 s, el agente veía error con la carga hecha y la repetía
+        // (carga doble). Ahora la request espera como mucho LOTE_MANUAL_WAIT_MS (igual que los bonos automáticos de esta ruta); si
+        // no terminó, el bonus se cierra en SEGUNDO PLANO (`_agentBonusLate`: registra el resultado y avisa en el chat) y la carga
+        // responde ya, con el bonus "sin confirmar — NO lo repitas". No cambia qué se acredita.
+        // ===== #129l BONUS DEL AGENTE — espera acotada (no renombrar: el test recorta el bloque por estos comentarios)
+        const _agAmt = parseFloat(bonus);
+        const _agSafe = plat.creditUserBalance(
           user.username,
           parseFloat(bonus),
           user.jugayganaUserId || null,
           { rolloverFlow: 'bonoManual', description: `BONO de la carga — bonificación que el agente ${(req.user && req.user.username) || '?'} sumó a la carga de $${amount}` } // #129 (#205 · #222 descripción detallada)
-        );
+        ).then((r) => ({ r }), (e) => ({ e }));
+        const _AGPENDING = {};
+        const _agFirst = await Promise.race([_agSafe, new Promise(r => setTimeout(() => r(_AGPENDING), LOTE_MANUAL_WAIT_MS))]);
+        if (_agFirst === _AGPENDING) {
+          _agentBonusBusy = true;
+          // `ambiguous:true` a propósito: todo lo que sigue (mensaje al cliente sin bonus, rastro en la carga, respuesta al panel)
+          // lo trata como "pudo haber entrado, no repetir" hasta que el cierre en segundo plano diga otra cosa.
+          bonusJgResult = { success: false, ambiguous: true, pending: true, error: `el bonus todavía se está acreditando en ${_pfName} (segundo plano)` };
+          const _agentBonusLate = async (late) => {
+            const lr = (late && late.e)
+              ? { success: false, ambiguous: !(late.e && late.e.platformNotSent === true), error: `excepción durante la acreditación (${String((late.e && late.e.message) || late.e).slice(0, 200)})` }
+              : ((late && late.r && typeof late.r === 'object') ? late.r : { success: false, ambiguous: true, error: 'la plataforma no devolvió un resultado' });
+            const _agMoney = '$' + Math.round(_agAmt).toLocaleString('es-AR');
+            // Rastro DURABLE en la Transaction de la carga (se crea al final de la request: si todavía no está, se espera).
+            const _markTx = async (set, unset) => {
+              for (let i = 0; i < 8; i++) {
+                try {
+                  const u = await Transaction.updateOne({ id: _depositTxId }, Object.assign({ $set: set }, unset ? { $unset: unset } : {}));
+                  if (u && (u.matchedCount || u.n)) return;
+                } catch (_) {}
+                await new Promise(r => setTimeout(r, 5000));
+              }
+              logger.error(`[deposit] cierre tardío del bonus: no se pudo anotar el resultado en la carga ${_depositTxId} (${user.username}): ${JSON.stringify(set)}`);
+            };
+            if (lr.success) {
+              logger.info(`[deposit] bonus del agente acreditado en segundo plano user=${user.username} bonus=$${_agAmt} carga=${_depositTxId}`);
+              try {
+                await Transaction.create({
+                  id: uuidv4(), type: 'bonus', amount: _agAmt, username: user.username, userId: user.id,
+                  description: `Bonificación incluida en depósito de $${amount}`,
+                  adminId: req.user?.userId, adminUsername: req.user?.username, adminRole: req.user?.role || 'admin',
+                  transactionId: lr.data?.transfer_id, ..._giftMeta(lr), timestamp: new Date()
+                });
+              } catch (txErr) { logger.error(`[deposit] cierre tardío del bonus: no se pudo registrar la bonificación de ${user.username} ($${_agAmt}): ${txErr.message}`); }
+              await _markTx({ bonus: _agAmt, 'metadata.bonusLate': 'applied' }, { 'metadata.bonusAmbiguous': 1, 'metadata.bonusPending': 1, 'metadata.bonusFailureReason': 1 });
+              // Lo mismo que consume un bonus a mano acreditado en línea (más abajo en esta ruta): % de la ruleta, historia y fueguito.
+              try {
+                const _rc = await claimDailyRoulettePercent(user.id, req.user.username || 'agente');
+                if (_rc.claimed) {
+                  await _markDailySpinPctUsed(user.id, { usedBy: 'bonus manual de ' + (req.user.username || 'agente'), depositAmount: parseFloat(amount), bonusAmount: 0, txId: null });
+                  await _emitAdminOnlyChatNote(user.id, user.username, `🎰 El ${_rc.pct}% EXTRA pendiente de la RULETA DIARIA (${_rc.label}) quedó USADO: cargaste con bonus a mano (${_agMoney}).`).catch(() => {});
+                }
+              } catch (rcErr) { logger.warn(`[ROULETTE] no se pudo consumir el % por bonus manual (cierre tardío): ${rcErr.message}`); }
+              try { await _consumeStoryBonusManual(user, req.user.username || 'agente', parseFloat(amount), _agAmt); } catch (stErr) { logger.warn(`[stories] no se pudo consumir el bono de historia (cierre tardío): ${stErr.message}`); }
+              try { await FireStreak.updateOne({ userId: user.id, pendingNextLoadBonus: true }, { $set: { pendingNextLoadBonus: false } }); } catch (fireErr) { logger.warn(`[fire] no se pudo limpiar pendingNextLoadBonus (cierre tardío): ${fireErr.message}`); }
+              await _emitAdminOnlyChatNote(user.id, user.username, `✅ BONUS de la carga ACREDITADO (tardó en confirmarse): ${_agMoney} sobre la carga de $${parseFloat(amount).toLocaleString('es-AR')}. NO lo repitas.`).catch(() => {});
+              try {
+                const _lNote = _rollNote(lr);
+                let content = await renderSystemCommand('/sys_deposit_bonus_late', '🎁 ¡Listo! También se acreditó el bonus de {bonus} de tu carga.', { bonus: _agMoney, rollover: _lNote });
+                if (content) {
+                  if (_lNote && !content.includes(_lNote.trim().slice(0, 30))) content += _lNote;
+                  const msg = await Message.create({
+                    id: uuidv4(), senderId: 'admin', senderUsername: 'Sistema', senderRole: 'admin',
+                    receiverId: user.id, receiverRole: 'user', content, type: 'system', timestamp: new Date(), read: false
+                  });
+                  const data = { id: msg.id, senderId: 'admin', senderUsername: 'Sistema', senderRole: 'admin', receiverId: user.id, receiverRole: 'user', content, timestamp: new Date(), type: 'system' };
+                  io.to(`user_${user.id}`).emit('new_message', data);
+                  io.to(`chat_${user.id}`).emit('new_message', data);
+                  notifyAdmins('new_message', { message: data, userId: user.id, username: user.username });
+                }
+              } catch (msgErr) { logger.warn(`[deposit] aviso tardío del bonus al cliente falló (${user.username}): ${msgErr.message}`); }
+            } else if (lr.ambiguous) {
+              await _markTx({ 'metadata.bonusLate': 'ambiguous', 'metadata.bonusAmbiguous': true, 'metadata.bonusFailureReason': jugaygana.errToString(lr.error || 'desconocido') }, { 'metadata.bonusPending': 1 });
+              await _alertMoneyAmbiguous('Bono de la carga manual (cierre en segundo plano)', user.id, user.username, _agAmt, lr.error);
+            } else {
+              logger.error(`[deposit] BONUS FALLÓ (cierre tardío) user=${user.username} bonus=$${_agAmt} error=${jugaygana.errToString(lr.error || 'sin detalle')}`);
+              await _markTx({ 'metadata.bonusLate': 'failed', 'metadata.bonusFailureReason': jugaygana.errToString(lr.error || 'desconocido') }, { 'metadata.bonusAmbiguous': 1, 'metadata.bonusPending': 1 });
+              await _emitAdminOnlyChatNote(user.id, user.username,
+                `⚠️ BONUS NO APLICADO en ${_pfName} (terminó de confirmarse recién)\n\n• Carga: $${amount} ✅ acreditada\n• Bonus pedido: ${_agMoney} ❌ NO acreditado\n• Motivo: ${jugaygana.errToString(lr.error || 'desconocido')}\n\nAhora sí: reintentá el bonus desde el botón "Bonus". El cliente NO fue informado del bonus.`).catch(() => {});
+            }
+          };
+          _agSafe.then(_agentBonusLate).catch((e) => logger.error(`[deposit] cierre tardío del bonus del agente falló user=${user.username} bonus=$${_agAmt}: ${e && e.message}`));
+          await _emitAdminOnlyChatNote(user.id, user.username,
+            `⏳ El BONUS de $${Math.round(_agAmt).toLocaleString('es-AR')} todavía se está confirmando en ${_pfName} (la plataforma está lenta). La CARGA de $${parseFloat(amount).toLocaleString('es-AR')} YA quedó acreditada: NO repitas ni la carga ni el bonus. El resultado va a aparecer en una nota en este chat.`).catch(() => {});
+          logger.warn(`[deposit] bonus del agente sigue en segundo plano user=${user.username} amount=$${amount} bonus=$${bonus}`);
+        } else if (_agFirst.e) {
+          throw _agFirst.e; // igual que antes de #129l: una excepción de la fachada corta la request
+        } else {
+          bonusJgResult = _agFirst.r;
+        }
+        // ===== fin #129l BONUS DEL AGENTE =====
         bonusActuallyApplied = !!(bonusJgResult && bonusJgResult.success);
-        if (!bonusActuallyApplied && bonusJgResult && bonusJgResult.ambiguous) {
+        if (!bonusActuallyApplied && !_agentBonusBusy && bonusJgResult && bonusJgResult.ambiguous) {
           // #129 (#151 / #224b del gemelo): el bono pudo haber entrado ⇒ NO se reintenta, se verifica a mano.
           await _alertMoneyAmbiguous('Bono de la carga manual', user.id, user.username, parseFloat(bonus), bonusJgResult.error);
         }
-        if (!bonusActuallyApplied) {
+        if (!bonusActuallyApplied && !_agentBonusBusy) {
           logger.error(
             `[deposit] BONUS FALLÓ user=${user.username} jgId=${user.jugayganaUserId || 'null'} ` +
             `amount=$${amount} bonus=$${bonus} agent=${req.user?.username || '?'} ` +
@@ -9860,7 +9948,9 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
       // Si el bonus se solicitó pero falló en JUGAYGANA tras los 3 reintentos,
       // crear un mensaje admin-only en el chat avisando al agente que tiene
       // que reintentar el bonus manualmente. El cliente NO ve este mensaje.
-      if (bonusRequested && !bonusActuallyApplied) {
+      // #129l (#224b del gemelo): si quedó AMBIGUO o sigue en segundo plano el bonus pudo haber entrado ⇒ esta nota ("reintentá")
+      // NO va: ya salió la alerta 🛑 / la nota ⏳, que dicen lo contrario.
+      if (bonusRequested && !bonusActuallyApplied && !(bonusJgResult && bonusJgResult.ambiguous)) {
         try {
           const alertContent = `⚠️ BONUS NO APLICADO en ${_pfName}\n\n• Carga: $${amount} ✅ acreditada\n• Bonus pedido: $${bonus} ❌ NO acreditado\n• Motivo: ${bonusJgResult?.error || 'desconocido'}\n\nReintentá el bonus desde el botón "Bonus". El cliente NO fue informado del bonus.`;
           const alertMsg = await Message.create({
@@ -10008,7 +10098,8 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
         // de discrepancias y para que el admin sepa que hubo intento fallido.
         requestedBonus: parseFloat(bonus),
         bonusFailureReason: jugaygana.errToString(bonusJgResult?.error || 'desconocido'),
-        bonusAmbiguous: !!(bonusJgResult && bonusJgResult.ambiguous) || undefined // #129
+        bonusAmbiguous: !!(bonusJgResult && bonusJgResult.ambiguous) || undefined, // #129
+        bonusPending: _agentBonusBusy || undefined // #129l: sigue en segundo plano; el cierre tardío deja `bonusLate`
       } : null;
       if (_gbWin && !_generalClaim) {
         _depositTxMeta = Object.assign({}, _depositTxMeta || {}, { generalBonus: {
@@ -10091,7 +10182,9 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
       const _bonusAmbiguous = bonusRequested && !bonusActuallyApplied && !!(bonusJgResult && bonusJgResult.ambiguous);
       res.json({
         success: true,
-        message: _bonusAmbiguous
+        message: _agentBonusBusy
+          ? `Depósito acreditado. El bonus de $${Math.round(parseFloat(bonus) || 0).toLocaleString('es-AR')} todavía se está confirmando (la plataforma está lenta): NO repitas ni la carga ni el bonus; el resultado aparece en una nota del chat.`
+          : _bonusAmbiguous
           ? `Depósito acreditado, pero el bonus de $${Math.round(parseFloat(bonus) || 0).toLocaleString('es-AR')} quedó SIN CONFIRMAR (pudo haber entrado). NO lo repitas: verificá el saldo en la plataforma.`
           : (bonusRequested && !bonusActuallyApplied
             ? `Depósito acreditado, pero el bonus FALLÓ en ${_pfName}. Reintentá el bonus manualmente.`
@@ -10105,6 +10198,7 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
         bonusRequested: bonusRequested || (_gbReplacedAgent > 0 && _generalStatus === 'failed'),
         bonusApplied: bonusActuallyApplied,
         bonusAmbiguous: _bonusAmbiguous, // #129
+        bonusPending: _agentBonusBusy, // #129l
         bonusError: bonusRequested && !bonusActuallyApplied ? jugaygana.errToString(bonusJgResult?.error || 'sin respuesta')
           : ((_gbReplacedAgent > 0 && _generalStatus === 'failed') ? 'iba el BONO GENERAL (mayor) en lugar de tu bonus y NO se pudo acreditar' : null),
         generalBonus: _generalClaim ? { pct: _generalClaim.pct, amount: _generalClaim.amount } : null,
@@ -11653,6 +11747,13 @@ async function initializeData() {
       description: 'Línea que se suma al mensaje de la carga cuando llevó el BONO GENERAL de carga (COMANDOS → 🎉 Bono general de carga). Variables: {pct}, ${bonus}. Si lo dejás vacío, no se agrega.',
       type: 'message',
       response: '🎉 Incluye el BONO GENERAL de carga: +{pct}% extra (${bonus}).'
+    },
+    {
+      // #129l bonus del agente en la carga manual: se confirmó después del mensaje de la carga (plataforma lenta)
+      name: '/sys_deposit_bonus_late',
+      description: 'Aviso aparte al cliente cuando el BONUS que el agente sumó a una carga manual se confirmó tarde (plataforma lenta). Variables: {bonus}. Si lo dejás vacío, no se envía.',
+      type: 'message',
+      response: '🎁 ¡Listo! También se acreditó el bonus de {bonus} de tu carga.'
     },
     {
       // #127 bono general de carga (carga manual con JUGAYGANA lenta: el bono se confirmó después del mensaje de la carga)

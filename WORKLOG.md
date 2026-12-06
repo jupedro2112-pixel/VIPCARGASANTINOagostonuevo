@@ -9,7 +9,7 @@
 ## Sesión 2026-12-06
 
 ### 129k. 🛑 Pago DOBLE de regalos en la JUGAYGANA vieja: el `creditUserBalance` histórico reenviaba a ciegas (réplica adaptada del #240 de AUTOREEMBOLSOSjygactivo)
-**Estado: rama `fix-p0`, SIN commitear ni desplegar. Toca `jugaygana.js` + comentarios de `server.js` + test nuevo. No toca `platform.js` ni la PWA.**
+**Estado: rama `fix-p0` (resguardo `184784a` + 2ª ronda #129l encima, todavía no en `main` ni desplegado). Toca `jugaygana.js`, `server.js` (bonus del agente en la carga manual + comentarios), panel (`admin.js`, admin-sw v62) + 2 tests nuevos. No toca `platform.js` ni la PWA.**
 
 **El defecto.** Acá había DOS funciones de regalo. `creditUserBalanceVerified` (lotes, % de la ruleta, bono general, historias,
 sorteos) ya verificaba por saldo. Pero la **histórica `creditUserBalance`** — la que usan reembolsos (diario / semanal / mensual),
@@ -24,7 +24,7 @@ el pendiente (b) del #129c; el owner aprobó cerrarlo. Medido con el test nuevo 
   (delega): un solo criterio. HTML ⇒ ambiguo (se verifica por saldo; solo con "saldo sin cambios" se reenvía) · `success` · cuerpo
   vacío / texto plano / JSON sin `success` ni `error` ⇒ ambiguo · JSON de rechazo por sesión ⇒ renovar y reintentar (único reintento
   sin verificar) · otro rechazo JSON ⇒ fallo común. Si no puede confirmar devuelve `{ success:false, ambiguous:true }`.
-- En `creditUserBalanceVerified` (afecta a las dos): ante un HTML o un 401 / 403 la sesión se invalida para que la lectura de saldo
+- En `creditUserBalanceVerified` (afecta a las dos): ante un HTML la sesión se invalida para que la lectura de saldo
   y el reintento salgan con sesión nueva (antes un HTML de sesión vencida se repetía 3 veces); con la sesión invalidada el reintento
   no espera el backoff. Los textos de `error` que usa Sorteos (`SORTEO_CLEAN_REJECTS`) no cambiaron.
 - Diferencia chica para quien llamaba a la histórica SIN id: la búsqueda del usuario ahora es tri-estado (`lookupUserOrError`): si
@@ -47,8 +47,51 @@ histórica": quedaron viejos a propósito (no se toca el motor en este cambio); 
 **Costo (decirlo claro).** (1) Más resultados **ambiguos / premios frenados** que resuelve una persona: lo que antes "se arreglaba
 solo" reenviando, ahora — si el saldo no se puede leer o se movió distinto porque el cliente está jugando — queda en verificación con
 alerta 🛑 (reembolso `verifyPending`, giro `VERIFICAR`, fueguito frenado, bono manual con error 502). (2) **Unos segundos más**: un
-HTML ya no se reenvía a los 5 s sino después de verificar (mínimo ~5,5 s; hasta ~40 s si el saldo no se deja leer; tras un timeout
-se piden 4 lecturas iguales ≈ 18 s). El cliente que reclama un reembolso / gira la ruleta espera eso con la plataforma inestable.
+HTML ya no se reenvía a los 5 s sino después de verificar (medido: procesado ⇒ confirmado en ~3 s; sin procesar ⇒ reenvío a los
+~8 s; tres HTML sin procesar ⇒ fallo limpio a los ~23 s; saldo ilegible ⇒ ambiguo a los ~45 s, el tope de punta a punta desde el
+#129l; tras un timeout se piden 4 lecturas iguales ≈ 18,5 s). El cliente que reclama un reembolso / gira la ruleta espera eso con la plataforma inestable.
+
+
+**#129l — 2ª ronda (correcciones del auditor, misma rama).** Medido con el arnés del auditor (JUGAYGANA falsa, axios real, esperas ×25):
+| Escenario (un regalo) | 1ª versión (#129k) | ahora |
+|---|---|---|
+| HTML en el envío + saldo ilegible después | ~123 s, ambiguo | **~45 s**, ambiguo |
+| Cloudflare sostenido tras el envío (login incluido) | ~150 s, **54 logins**, ambiguo | **~7 s, 3 logins**, ambiguo |
+| 8 regalos a la vez, Cloudflare sostenido | ~150 s, 54 logins | **~7 s, 3 logins** |
+| corte / 500 / 403 sin procesar, tres veces | ~62 s, 3 envíos, fallo limpio | **~43 s, 2 envíos, AMBIGUO** |
+| HTML procesado / sin procesar ×1 / ×3 | ~3 s / ~8 s / ~23 s | igual |
+- **Presupuesto de tiempo** (`CREDIT_BUDGET_MS` 45 s) en `creditUserBalanceVerified` (= `creditUserBalance`): todo corre contra el
+  presupuesto; pasados 30 s no se empieza un envío nuevo; agotado con un intento sin respuesta clara ⇒ `ambiguous:true` (+
+  `hadAmbiguousAttempt`). **Costo propio de este repo:** tras un timeout / corte acá se piden 4 lecturas iguales (~18,5 s), así que un
+  timeout completo (20 s) ya no deja tiempo para reenviar ⇒ queda AMBIGUO a los ~40 s (antes reenviaba y, si andaba, pagaba a los ~40 s+).
+- **Enfriamiento del login** (`LOGIN_COOLING`, 30 s, en `ensureSession`): tras 3 logins fallidos no se insiste por 30 s; lo que necesita
+  sesión falla ANTES de enviar y la verificación de un regalo se corta como saldo ilegible; después se recupera solo. **Costo:** tras
+  una caída del login, cargas / retiros / regalos de TODOS fallan rápido durante 30 s aunque la plataforma haya vuelto en ese rato.
+- **La invalidación de la sesión ante un HTML se queda** (medido: sin ella una sesión vencida que contesta HTML en todo deja los
+  regalos ambiguos a los 45 s; con ella, 1 login y sigue). La de 401 / 403 del #129k se quitó (redundante).
+- **Bonus del agente en la carga manual (`server.js`, bloque `// ===== #129l BONUS DEL AGENTE`):** se esperaba en línea y sin tope
+  DESPUÉS de que la carga ya había entrado (con la función nueva podía tardar más que el corte del balanceador ⇒ el agente veía error
+  con la carga hecha y la repetía). Ahora espera como mucho `LOTE_MANUAL_WAIT_MS` (20 s), igual que los bonos automáticos de la ruta;
+  si no terminó: nota ⏳ "NO repitas ni la carga ni el bonus", la respuesta dice `bonusPending:true` y el cierre en segundo plano
+  (`_agentBonusLate`) deja el resultado — OK: Transaction `bonus`, `bonus` + `metadata.bonusLate:'applied'` en la carga, consume % de
+  ruleta / historia / fueguito como en línea, nota ✅ y aviso al cliente (`/sys_deposit_bonus_late`, editable en COMANDOS);
+  ambiguo: `_alertMoneyAmbiguous`; fallo limpio: recién ahí la nota "reintentá el bonus". No cambia qué se acredita.
+  De paso: la nota "BONUS NO APLICADO… reintentá" y el toast del panel ya NO salen cuando el bonus quedó ambiguo (decían "reintentá"
+  junto a la alerta 🛑 que dice lo contrario) — panel `admin.js` + admin-sw **v62**. Test: `node scripts/test-agent-bonus-bounded.js`.
+- **Otras rutas que esperan el regalo en línea** (revisado, sin tocar): reembolsos ×3, ruleta (giro y reintento), fueguito, bono
+  manual y sorteos esperan UNA llamada ⇒ ≤ ~45 s. La devolución de un retiro rechazado hace fichas (`depositToUser`, hasta 20 s) +
+  parte bono (≤ 45 s) en serie: puede pasar de 60 s con la plataforma caída.
+- **Test:** `scripts/test-credit-no-blind-resend.js` suma presupuesto, enfriamiento, sesión vencida con HTML en todo, regalo de $1 y 4
+  mutaciones más: 62 comprobaciones.
+
+**LÍMITES CONOCIDOS, sin corregir (decisión del dueño):**
+- **"Aplicado tarde".** Si la plataforma procesa el primer envío DESPUÉS de que se vio el saldo sin cambios (medido: HTML o corte y
+  el crédito entra a los 9 s / 30 s), el reenvío también entra = pago doble. Solo lo cubre `opts.noRetryAfterAmbiguous` (corta como
+  ambiguo en vez de reenviar), que hoy usan únicamente los premios de sorteos; prenderlo para todos = más premios frenados.
+- **Verificar por saldo se puede equivocar.** Falso "confirmado": el regalo NO entró pero el cliente gana jugando (o recibe una carga)
+  por justo ese monto durante la verificación ⇒ se informa como pagado. Falso "no entró": el regalo entró y el cliente apuesta justo
+  ese monto ⇒ saldo "igual" ⇒ se reenvía (doble). Dos regalos del MISMO monto al mismo cliente a la vez: un solo crédito puede
+  confirmar a los dos. Son ventanas de segundos y montos exactos; no hay otra fuente (la JUGAYGANA vieja no tiene reference).
 
 **Revisado en los otros clientes de la vieja — INFORMADO, sin tocar (siguen siendo el pendiente (b), decisión del owner):**
 - `jugaygana.depositToUser`: no reenvía a ciegas ante HTML (lo evalúa antes que la sesión) pero **no verifica por saldo**: HTML,
