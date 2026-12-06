@@ -255,8 +255,11 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   AUTOMÁTICA de una entrante (`LINK_SOURCES` / `LINK_STATES`; acá = `auto_charged` + `matchedComprobanteId`, vía `_dniCbuLinkView`: **un
   camino nuevo que escriba `auto_charged` o vincule un comprobante a mano tiene que dejar su propio `chargeSource` ≠ `'auto'`**; nunca
   una carga a mano ni un saliente); el comprobante solo si el DESTINO leído es una cuenta nuestra y el origen / ordenante no somos
-  nosotros; Finpro solo con clave de origen inequívoca o la marca `fromCUITSource`. Aprender el DNI va SIN `await` en los flujos de
-  carga. Los campos `dni*` / `cbuMode*` son `select:false`: no mandarlos a la app, a publicistas ni a un log en claro (`maskDni`); las
+  nosotros; Finpro solo con clave de origen inequívoca o la marca `fromCUITSource`.
+  Sin la lista automática de documentos NUESTROS (`own.autoOk === false`) ninguna fuente automática aprende (`own_unknown`, #242c/d).
+  IA de comprobantes: con documentos pedidos `rawText` va por lista blanca (`_safeRawText` / `_RAW_KEYS`, nunca el texto crudo) y
+  el rescate `_firstJsonObject` exige `es_comprobante`; el camino apagado y `parseJsonLoose` no se tocan. Aprender el DNI va SIN
+  `await` en los flujos de carga. Los campos `dni*` / `cbuMode*` son `select:false`: no mandarlos a la app, a publicistas ni a un log en claro (`maskDni`); las
   notas internas del chat no llevan el DNI (las ve `comunidad`). No renombrar `// ===== #242 CBU POR DNI` /
   `// ===== fin #242 CBU POR DNI =====`. Detalle en `docs/ARCHITECTURE.md` §15. Test: `node scripts/test-dni-cbu.js`.
 - **Multi-instancia (AWS EB):** los crons son `setInterval` en CADA instancia; su

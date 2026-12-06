@@ -125,11 +125,12 @@ let _docsWarned = false;
 // #242: SOLO con documentos pedidos y cuando la lectura de siempre (`parseJsonLoose`) no pudo: el PRIMER objeto JSON
 // balanceado del texto (respeta strings y escapes). Cubre "dos objetos" y "objeto + una frase", que con el pedido de siempre
 // no pasan. Pedir documentos nunca puede dejar en error un comprobante que sin pedirlos se leía.
-// Si hay varios objetos sueltos, vale el primero que sea la LECTURA (trae `es_comprobante`); los documentos salen solo de ESE
-// objeto (si vinieron en otro aparte, no se toman: ante la duda, sin DNI).
+// Vale SOLO un objeto que sea la LECTURA (trae la clave principal `es_comprobante`): el primero que la traiga. Si ninguno la
+// trae no hay rescate (queda como siempre: sin JSON válido). Los documentos salen solo de ESE objeto (si vinieron en otro
+// aparte, no se toman: ante la duda, sin DNI).
 function _firstJsonObject(text) {
   if (!text || typeof text !== 'string') return null;
-  let first = null, start = -1, depth = 0, inStr = false, esc = false;
+  let start = -1, depth = 0, inStr = false, esc = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (start === -1) { if (ch === '{') { start = i; depth = 1; inStr = false; esc = false; } continue; }
@@ -145,13 +146,30 @@ function _firstJsonObject(text) {
       let o = null;
       try { o = JSON.parse(text.slice(start, i + 1)); } catch (_) { o = null; }
       start = -1;
-      if (o && typeof o === 'object' && !Array.isArray(o)) {
-        if (Object.prototype.hasOwnProperty.call(o, 'es_comprobante')) return o;
-        if (!first) first = o;
-      }
+      if (o && typeof o === 'object' && !Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, 'es_comprobante')) return o;
     }
   }
-  return first;
+  return null;
+}
+
+// #242: con documentos pedidos, lo que se guarda como `rawText` (va a la base) se arma por LISTA BLANCA: solo las claves de
+// siempre y solo con valores escalares. `null` si lo parseado no es un objeto plano con la clave principal (una lista, la
+// lectura envuelta en otra clave) o si trae CUALQUIER valor anidado (ahí adentro podría venir un documento). Nunca el texto
+// crudo de la IA (tampoco el del rescate): una clave inventada con un documento no llega a la base.
+const _RAW_KEYS = ['es_comprobante', 'confianza', 'numero_operacion', 'codigo_coelsa', 'monto', 'titular_origen', 'cbu_origen', 'titular_destino', 'cbu_destino', 'banco', 'fecha'];
+function _safeRawText(parsed) {
+  try {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (!Object.prototype.hasOwnProperty.call(parsed, 'es_comprobante')) return null;
+    for (const k of Object.keys(parsed)) { if (parsed[k] !== null && typeof parsed[k] === 'object') return null; }
+    const out = {};
+    for (const k of _RAW_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(parsed, k)) continue;
+      const v = parsed[k];
+      if (v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) out[k] = v;
+    }
+    return JSON.stringify(out);
+  } catch (_) { return null; }
 }
 
 // Extrae el primer objeto JSON de un texto (tolera fences ```json ... ``` o texto suelto).
@@ -232,9 +250,10 @@ async function analyzeComprobante(content, opts) {
     let rawOut = raw, docs = null;
     if (wantDocs) {
       const _doc = (v) => ((typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v))) ? (String(v).trim() || null) : null); // texto o número entero; una lista, un objeto o un booleano no es un dato confiable
-      docs = { originDoc: _doc(parsed.documento_origen), destDoc: _doc(parsed.documento_destino) };
-      const clean = Object.assign({}, parsed); delete clean.documento_origen; delete clean.documento_destino;
-      rawOut = JSON.stringify(clean);
+      const top = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {}; // solo el PRIMER nivel de un objeto plano
+      const own = (k) => (Object.prototype.hasOwnProperty.call(top, k) ? top[k] : null);
+      docs = { originDoc: _doc(own('documento_origen')), destDoc: _doc(own('documento_destino')) };
+      rawOut = _safeRawText(parsed); // lista blanca; nunca el texto crudo
     }
 
     const amountNum = (parsed.monto === null || parsed.monto === undefined)

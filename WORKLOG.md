@@ -8,8 +8,8 @@
 
 ## Sesión 2026-12-06
 
-### 130. 🪪 CBU por DNI — a los clientes de un rango de DNI se les muestra un CBU ESPECIAL (APAGADO de fábrica) — réplica adaptada del #242 / #242b / #242c de AUTOREEMBOLSOSjygactivo — admin-sw v64
-**Estado: rama `dni-cbu`, SIN commit (réplica hecha por un subagente; la fuente ya pasó dos auditorías independientes). Apagado de
+### 130. 🪪 CBU por DNI — a los clientes de un rango de DNI se les muestra un CBU ESPECIAL (APAGADO de fábrica) — réplica adaptada del #242 / #242b / #242c / #242d de AUTOREEMBOLSOSjygactivo — admin-sw v65
+**Estado: rama `dni-cbu` (réplica auditada; incluye las correcciones 130b, 130c y el #242d de la fuente). Apagado de
 fábrica: desplegar no cambia nada. No toca `platform.js`, `jugaygana.js` ni sorteos. PWA sin cambios (sigue v69).**
 
 **Pedido del dueño (2026-12-06):** identificar a cada cliente por su DNI; los que caen en un rango configurable ven un CBU especial
@@ -38,7 +38,7 @@ titular y lo anote mal al cliente".
   2. **comprobante** (IA): con la función activa se piden `documento_origen` y `documento_destino` por separado. Se aprende SOLO si es
      una transferencia HACIA nosotros (destino leído = un CBU/alias nuestro), origen que NO es una cuenta nuestra, nombre del ordenante
      leído y que no se parece al de un titular nuestro ni al del destinatario, y con la lista de documentos propios del banco leída
-     (`autoOk`, #242c). El comprobante SÍ activa el CBU especial por sí solo (decisión del dueño).
+     (`autoOk`, #242c; desde el #242d esa misma condición vale también para la fuente banco y la recorrida — ver 130d). El comprobante SÍ activa el CBU especial por sí solo (decisión del dueño).
   Siempre se descarta un documento igual al del destinatario o a uno NUESTRO (`ownDocs` + CUIT de las cuentas Finpro + los que el
   banco informa solos, `_dniCbuOwnAuto`, memoria 15 min).
 - **Alertas para el admin general** (`Config['dnicbualerts']`, últimas 30, DNI enmascarado): DNI ya en 3 cuentas (`SHARED_MAX`, no se
@@ -51,7 +51,7 @@ titular y lo anote mal al cliente".
 - **Recorrida** (`POST /api/admin/dni-cbu/backfill`, botón, solo admin general): cargas automáticas ya hechas, de la más vieja a la
   más nueva, tandas de 300 / 25 s, sin consultas al banco ni notas. No corre sola.
 - **Privacidad:** los 16 campos nuevos de `User` son `select:false` y sin default; DNI enmascarado en logs; ninguna ruta de cliente
-  recibe DNI ni modo; el texto crudo de la IA no guarda documentos. Índices parciales `dni_exists_1` / `cbuMode_exists_1`
+  recibe DNI ni modo; con documentos pedidos, lo que se guarda de la lectura de la IA (`rawText`) se arma por lista blanca (130c). Índices parciales `dni_exists_1` / `cbuMode_exists_1`
   (se crean solos al arrancar; con casi ningún usuario con el campo son instantáneos). Nunca escribir `dni: null` (`$unset`).
 
 **Qué DIFIERE de la fuente (y por qué):**
@@ -72,12 +72,41 @@ titular y lo anote mal al cliente".
    `parseJsonLoose` falló, `_firstJsonObject(raw)` lee el primer objeto JSON balanceado (respeta strings y escapes; entre varios, el
    que trae `es_comprobante`) — los documentos salen solo de ESE objeto. `parseJsonLoose` no se tocó (camino apagado idéntico).
    **Regla:** pedir documentos nunca puede dejar en error un comprobante que apagado se leía; ante la duda, sin DNI.
+   **130c (`rawText` por lista blanca + rescate estricto):** con documentos pedidos, `rawText` (va a la base) ya no es "lo parseado
+   menos las dos claves": lo arma `_safeRawText(parsed)` SOLO con las 11 claves de siempre y solo con valores escalares; es `null`
+   si lo parseado es una lista, viene envuelto en otra clave / sin `es_comprobante`, o trae cualquier valor anidado. Nunca el texto
+   crudo de la IA (tampoco en el rescate): una clave inventada con un documento (`"cuit_ordenante": …`) no llega a la base. Los
+   documentos se leen solo del primer nivel de un objeto plano. Y `_firstJsonObject` EXIGE la clave principal: si ningún objeto
+   suelto trae `es_comprobante` no rescata nada (queda "sin JSON válido", como siempre; antes caía al primer objeto cualquiera).
+   Sin documentos pedidos nada de esto corre (se guarda el texto de la IA tal cual, como en `main`).
 3. **No hay IA de auditoría de atención** (`_systemFactsForAi` / `_factsCache`): esos dos puntos de la fuente no existen acá.
 4. **Textos:** se quitó la indicación de cargar "eligiendo el origen «otro banco»" / el cierre diario (acá la carga manual no tiene
    selector de origen ni hay cierre diario del banco): `_DNI_CBU_HAND` y el cartel dicen "cargá a mano". El confirm de la recorrida
    dice "Las cargadas a mano no se usan".
 5. **No existe `_comprobanteForeignCbu` / `other_cbu`** en este repo: un comprobante a un CBU ajeno queda como siempre (`none`).
-6. `getConfig('cbu'` en `server.js`: 11 (en la fuente 13). admin-sw v63 → v64. Ningún test del repo listaba llaves ni versión del SW.
+6. `getConfig('cbu'` en `server.js`: 11 (en la fuente 13). admin-sw v63 → v64 (v65 con el 130d). Ningún otro test del repo mira la
+   versión del SW del panel (solo `test-dni-cbu.js`).
+
+**130d — réplica del #242d de la fuente (`ffd2128`): sin la lista de documentos NUESTROS ninguna fuente automática aprende.**
+- **Qué:** `_dniCbuOwn` ya devolvía `autoOk` (= `_dniCbuOwnAuto` pudo leer del banco, al menos una vez en esta instancia, qué
+  documentos son nuestros). Hasta acá solo lo miraba el comprobante. Ahora también la fuente BANCO: `_dniCbuLearnFromMovement`
+  devuelve `{ op:'none', skip:'own_unknown' }`, y la recorrida contesta 503 `OWN_UNKNOWN` ANTES de buscar la tanda y sin avanzar
+  (no saltea ninguna transferencia). El panel muestra ese motivo y no lo tapa con "Listo: 0 transferencias…".
+- **Avisos en la tarjeta:** con la función activa y `autoOk:false` ⇒ "NO se toma ningún DNI solo…"; si la lista se leyó pero hace
+  más de 1 h que no se puede releer (`DNI_CBU_OWN_STALE_MS`, `failSince` = primer fallo de la racha) ⇒ "Hace N h que no se pueden
+  releer…" (se sigue usando la última lista: `autoOk` no cambia).
+- **Una sola lectura en curso por instancia** (`_dniCbuOwnAutoBusy` → `_dniCbuOwnAutoRead`): los que llegan mientras tanto esperan
+  la misma promesa. Verificado en este repo: todo lo que puede fallar está dentro del `try` de `_dniCbuOwnAutoRead`, las dos
+  agregaciones llevan `.option({ maxTimeMS: 8000 })` y la conexión que usa `server.js` (`config/database.js`) tiene
+  `socketTimeoutMS: 45000` (una lectura colgada no deja la promesa pendiente para siempre).
+- **Por qué (criterio del dueño):** ante la duda NO se guarda ningún DNI ("q no confunda el dni del q envia con el banco titular").
+- **Qué se recupera y qué no:** lo salteado del BANCO vuelve tocando "🔎 Tomar DNI de transferencias anteriores" (la recorrida
+  camina `BankMovement`; acá filtra `auto_charged` + `matchedComprobanteId`). Lo salteado de un COMPROBANTE no lo recupera nadie:
+  ese cliente sigue con el CBU de todos (lado seguro) o se le carga el DNI a mano.
+- **Límite conocido (no se cambia):** `autoOk`, `failSince` y los dos avisos son de LA INSTANCIA que atiende la tarjeta; con varias
+  instancias la tarjeta puede no mostrar el problema de otra. `autoOk` arranca en `false` tras cada deploy: la primera lectura se
+  hace en la primera carga automática (sin `await`, no demora la carga) y, si falla, se reintenta al minuto.
+- El enganche de `hgcashAutoCarga` sigue SIN `await`. No se agregaron campos, índices ni rutas.
 
 **Límites conocidos (los de la fuente):** el DNI "por el banco" es el de QUIEN PAGÓ (si paga otra persona queda el de esa persona hasta
 que el admin general lo corrija; la alerta de "documento distinto repetido" ayuda); una carga hecha a mano no enseña DNI; un
@@ -86,11 +115,15 @@ tarjeta muestra la cobertura por banco); un cliente cuyo nombre se parece al de 
 "Documentos NUESTROS" en la tarjeta al activar; los comandos escritos a mano con un CBU tipeado son texto fijo.
 
 **Verificación:** `node --check` de lo tocado; `node scripts/check-tdz.js` OK; `function` duplicadas en `server.js` y `admin.js`: ninguna;
-`node scripts/test-dni-cbu.js` 339 OK (con control de mutación; 316 antes del 130b); los 19 `scripts/test-*.js` exit 0. E2E local con el server REAL
+`node scripts/test-dni-cbu.js` 408 OK (con control de mutación; 316 en la primera versión, 339 con el 130b; el resto son los casos
+del #242d — incluidos `autoOk` / `own_unknown`, la lectura compartida y los avisos con reloj falso —, la lista blanca de `rawText`
+y el distintivo de Usuarios por rol); los 19 `scripts/test-*.js` exit 0. E2E local con el server REAL
 (mongod en memoria, JUGAYGANA / IA falsas en 127.0.0.1): llave apagada = 17 salidas idénticas a `main` (CBU por las 4 vías, carga por
 banco, pedido a la IA byte a byte, sin campos nuevos); prendida 29/29 (sin DNI → normal; carga automática con CUIT en rango → especial;
 95M → normal; modo manual en los dos sentidos; roles; privacidad; comprobante al especial fuera del matcheo; comprobante de un pago
-nuestro NO enseña; DNI repetido; recorrida; apagar de nuevo). **No verificado:** el webhook de Finpro de punta a punta (solo regla +
+nuestro NO enseña; DNI repetido; recorrida; apagar de nuevo); y con la IA falsa contestando dos objetos / objeto + frase /
+```json la transferencia carga sola igual que con la llave apagada. **No verificado:** el #242d con el server real y la base
+caída (solo tests en frío con el bloque real y dobles, igual que en la fuente); el webhook de Finpro de punta a punta (solo regla +
 ingreso con dobles), el panel en un navegador real (el bloque se ejecuta en el test con un DOM mínimo) y la IA real.
 
 ### 129k. 🛑 Pago DOBLE de regalos en la JUGAYGANA vieja: el `creditUserBalance` histórico reenviaba a ciegas (réplica adaptada del #240 de AUTOREEMBOLSOSjygactivo)

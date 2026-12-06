@@ -1446,13 +1446,27 @@ En el código se conservan las marcas `#242` de la fuente.
     `chargeSource` propio del movimiento manda. Después valen las reglas de `dniCbu.docFromMovement` (entrante, vinculado a ese usuario;
     hgcash `fromCUIT`; Finpro clave de `FP_ORIGIN_KEYS` / marca `fromCUITSource` / consulta a Coelsa).
   - **Comprobante** — `_dniCbuLearnFromComprobante`, reglas en `dniCbu.docFromComprobante(r, own)`; exige `own.autoOk`.
+- **Sin la lista automática no se aprende (#242c / #242d):** `_dniCbuOwn` devuelve `autoOk` (= `_dniCbuOwnAuto` pudo leer el banco
+  al menos una vez en esta instancia; lista vacía también vale) y `autoFailSince`. Con `autoOk:false` ni
+  `_dniCbuLearnFromComprobante` ni `_dniCbuLearnFromMovement` aprenden (`skip:'own_unknown'`), la recorrida contesta 503
+  `OWN_UNKNOWN` antes de buscar la tanda y sin avanzar, y la tarjeta lo avisa. Un fallo se reintenta al minuto y conserva lo leído
+  antes; `failSince` guarda el primer fallo de la racha y pasada 1 hora (`DNI_CBU_OWN_STALE_MS`) la tarjeta avisa que se sigue
+  usando la última lista (`autoOk` no cambia). La lectura en curso es UNA por instancia (`_dniCbuOwnAutoBusy` →
+  `_dniCbuOwnAutoRead`, que no puede rechazar: todo dentro de su `try`, agregaciones con `maxTimeMS: 8000`, conexión con
+  `socketTimeoutMS: 45000`).
+  **Recuperación:** lo salteado del BANCO vuelve con la recorrida (camina `BankMovement`); lo salteado de un COMPROBANTE no lo
+  recupera nadie (ese cliente sigue con el CBU de todos; DNI a mano si hace falta).
+  **Límite conocido:** `autoOk` / `failSince` y sus avisos son de la instancia que atiende la tarjeta, no de todas.
 - **IA de comprobantes (adaptación):** `analyzeComprobante(content, { payerDoc:true })` manda `USER_TEXT_DOCS` (UN pedido coherente armado
   por `_buildDocsText(PROMPT)`: las dos viñetas ANTES de "Respondé ÚNICAMENTE…" y la lista final con todas las claves); devuelve
-  `payerDocs` aparte y los saca de `rawText`. Sin `payerDoc`, el pedido de siempre (byte a byte). **Trampas (#130b):** quien cambie
+  `payerDocs` aparte (solo del primer nivel de un objeto plano) y `rawText` armado por LISTA BLANCA (`_safeRawText`: las 11 claves
+  de siempre con valores escalares; `null` si es lista, viene envuelto / sin `es_comprobante` o trae algo anidado; nunca el texto
+  crudo). Sin `payerDoc`, el pedido y el `rawText` de siempre (byte a byte). **Trampas (#130b):** quien cambie
   `PROMPT` tiene que conservar las dos anclas (`_DOCS_ANCHOR_ASK` / `_DOCS_ANCHOR_END`) o el pedido con documentos se degrada al
   de siempre (aviso en el log, sin DNI por comprobante); y con documentos pedidos, si `parseJsonLoose` falla se rescata el primer
-  objeto balanceado (`_firstJsonObject`) — pedir documentos nunca puede dejar en error un comprobante que apagado se leía. No
-  extender ese rescate al camino apagado ni tocar `parseJsonLoose`.
+  objeto balanceado QUE TRAIGA `es_comprobante` (`_firstJsonObject`; si ninguno la trae no hay rescate) — pedir documentos nunca puede dejar en error un comprobante que apagado se leía. No
+  extender ese rescate al camino apagado ni tocar `parseJsonLoose`. Una clave nueva del pedido que se quiera guardar se suma a
+  `_RAW_KEYS`; no volver a guardar "todo lo parseado menos los documentos".
 - **Comprobantes — orden en `analyzeComprobanteFromMessage`:** `_dniCbuComprobanteDest` (solo configuración) → `Comprobante.create`
   (con `special_cbu` si va a la especial) → `_dniCbuAfterComprobante(...)` SIN await (notas + DNI) → matcheo del banco (salvo especial).
 - **Finpro — marca:** `_finproIngestIncoming` guarda `fromCUITSource` si el aviso trae `fromCuitSource:'coelsa'` (solo lo pone el webhook
@@ -1468,6 +1482,9 @@ En el código se conservan las marcas `#242` de la fuente.
   tiene que dejar su `chargeSource` (distinto de `'auto'`) o no pasar por `auto_charged`: hoy `_dniCbuLinkView` confía en que
   `auto_charged` + comprobante = carga automática del comprobante de ESE cliente.
 - No ampliar `LINK_SOURCES` / `LINK_STATES` ni aflojar "destino nuestro leído" del comprobante sin que el owner lo pida.
+- Toda fuente NUEVA de DNI automático mira `own.autoOk` antes de aprender (y devuelve `skip:'own_unknown'`); no dar por leída una lectura fallida.
+- El distintivo de Usuarios (`cbuSpecial`) lo pone SOLO `_dniCbuDecorateUsers(req, users)` con el `req` de quien pide (lista de
+  roles PERMITIDOS, `dniCbu.canView`): nada fuera del bloque escribe `cbuSpecial`.
 - Un documento de Finpro sin marca o sin clave inequívoca no se usa.
 - No poner `await` a `_dniCbuAfterComprobante` / `_dniCbuLearnFromMovement` en los flujos de carga.
 - No sumar el CBU especial a `Config['cbu']`, la rotación ni las cuentas de un banco: dejaría de ser "sin carga automática".
