@@ -8,6 +8,84 @@
 
 ## Sesión 2026-12-06
 
+### 130. 🪪 CBU por DNI — a los clientes de un rango de DNI se les muestra un CBU ESPECIAL (APAGADO de fábrica) — réplica adaptada del #242 / #242b / #242c de AUTOREEMBOLSOSjygactivo — admin-sw v64
+**Estado: rama `dni-cbu`, SIN commit (réplica hecha por un subagente; la fuente ya pasó dos auditorías independientes). Apagado de
+fábrica: desplegar no cambia nada. No toca `platform.js`, `jugaygana.js` ni sorteos. PWA sin cambios (sigue v69).**
+
+**Pedido del dueño (2026-12-06):** identificar a cada cliente por su DNI; los que caen en un rango configurable ven un CBU especial
+(cuenta SIN carga automática: se acredita a mano y el cajero ve un cartel); el resto y los de DNI desconocido ven el CBU de siempre.
+Con opción manual por cliente. Textual: "siempre hay q agarrar el DNI si o si" y "q no confunda el dni del q envia con el banco
+titular y lo anote mal al cliente".
+
+**Qué quedó (igual que la fuente; en el código se conservan las marcas `#242`):**
+- **Dos llaves:** `featureFlags.dniCbu` (COMANDOS → 🧩 Funciones nuevas) + `Config['dniCbu']` (`enabled, desde, hasta, cbu, alias,
+  titular, banco, ownDocs, updatedBy/At`; tarjeta "🪪 CBU por DNI" en COMANDOS, solo admin general). Llave apagada o config incompleta ⇒
+  todo igual que antes: no se escribe ningún campo nuevo, no se consulta al usuario en el camino del CBU, el pedido a la IA es el mismo.
+- **Reglas puras en `src/services/dniCbu.js`** (copiado tal cual de la fuente); bloque de `server.js` entre `// ===== #242 CBU POR DNI` y
+  `// ===== fin #242 CBU POR DNI =====` (el test lo recorta por esos textos: no renombrarlos).
+- **Función central `_cbuForUser(userId)` → `{ cbu, special, why }`.** Las CUATRO salidas del CBU hacia el cliente que tiene este repo
+  pasan por ahí: `GET /api/config/cbu`, `POST /api/cbu/request`, `POST /api/messages/welcome` (`{cbu}`) y el botón CBU del panel
+  (`POST /api/admin/send-cbu`). No hay otras (se buscó `getConfig('cbu'`, `{cbu}`, `/sys_*`, rutas de `src/`, landing y publicistas):
+  los demás lectores de `Config['cbu']` son del panel / bancos / sorteos. Cualquier falla ⇒ el CBU de todos. El especial vive SOLO en
+  `Config['dniCbu']`: la rotación y "USAR ESTA" no lo tocan.
+- **De dónde sale el DNI (siempre el DNI, nunca CUIT/CUIL — `dniCbu.dniFromIdDoc`):** jerarquía manual (admin general) > banco >
+  comprobante; el primero queda, uno distinto de igual o menor jerarquía se anota aparte (`dniOther*` + contador), el banco reemplaza
+  al del comprobante (`dniPrev*`). Escrituras condicionales (multi-instancia).
+  1. **banco**: SOLO una transferencia ENTRANTE que la carga AUTOMÁTICA vinculó con el comprobante que mandó ese mismo cliente.
+     hgcash = `BankMovement.fromCUIT`. Finpro = clave inequívoca de origen en el aviso o `fromCUIT` con la marca
+     `fromCUITSource:'coelsa:<doc>'` (la pone el webhook cuando consultó a Coelsa por el CVU de origen); sin marca ⇒ se consulta a
+     Coelsa en el momento o no se aprende;
+  2. **comprobante** (IA): con la función activa se piden `documento_origen` y `documento_destino` por separado. Se aprende SOLO si es
+     una transferencia HACIA nosotros (destino leído = un CBU/alias nuestro), origen que NO es una cuenta nuestra, nombre del ordenante
+     leído y que no se parece al de un titular nuestro ni al del destinatario, y con la lista de documentos propios del banco leída
+     (`autoOk`, #242c). El comprobante SÍ activa el CBU especial por sí solo (decisión del dueño).
+  Siempre se descarta un documento igual al del destinatario o a uno NUESTRO (`ownDocs` + CUIT de las cuentas Finpro + los que el
+  banco informa solos, `_dniCbuOwnAuto`, memoria 15 min).
+- **Alertas para el admin general** (`Config['dnicbualerts']`, últimas 30, DNI enmascarado): DNI ya en 3 cuentas (`SHARED_MAX`, no se
+  asigna a la siguiente) y el MISMO documento distinto 3 veces (`OTHER_ALERT_AT`). Ninguna frena cargas.
+- **Comprobante al CBU especial:** nace `bankMatchStatus:'special_cbu'` (valor nuevo del enum), fuera del matcheo con el banco con API,
+  con nota al cajero. Los avisos y el DNI van después de crear el comprobante y SIN `await`.
+- **Panel:** cartel en el chat (`#chatDniCbuBanner`), distintivo en Usuarios (`cbuSpecial`), tarjeta en COMANDOS. **Roles (lista de
+  permitidos):** ver cartel y DNI = admin, depositor, withdrawer; cambiar modo = admin, depositor; DNI a mano, config y recorrida =
+  admin. `comunidad`, publicistas y clientes: nada (las notas internas del chat NO llevan el DNI, ni enmascarado).
+- **Recorrida** (`POST /api/admin/dni-cbu/backfill`, botón, solo admin general): cargas automáticas ya hechas, de la más vieja a la
+  más nueva, tandas de 300 / 25 s, sin consultas al banco ni notas. No corre sola.
+- **Privacidad:** los 16 campos nuevos de `User` son `select:false` y sin default; DNI enmascarado en logs; ninguna ruta de cliente
+  recibe DNI ni modo; el texto crudo de la IA no guarda documentos. Índices parciales `dni_exists_1` / `cbuMode_exists_1`
+  (se crean solos al arrancar; con casi ningún usuario con el campo son instantáneos). Nunca escribir `dni: null` (`$unset`).
+
+**Qué DIFIERE de la fuente (y por qué):**
+1. **Vínculo "automático" del banco.** Acá no existe la bandeja del banco ni `BankMovement.chargeSource`. El estado `auto_charged` lo
+   escribe UN solo punto (`hgcashAutoCarga`), siempre junto con el comprobante de ese mismo cliente (`matchedComprobanteId`); una carga a
+   mano deja `manual_charged`. `dniCbu.js` no se tocó: el bloque le pasa el movimiento por `_dniCbuLinkView(m)`, que agrega
+   `chargeSource:'auto'` SOLO si es `auto_charged` + comprobante vinculado, y respeta un `chargeSource` propio si algún día se replica
+   la bandeja. La recorrida filtra por `matchedComprobanteId` en vez de `chargeSource`. El enganche en `hgcashAutoCarga` va sin el
+   `if (!assign)` (acá no hay `assign`). **No se escribe ningún campo nuevo en `BankMovement` con la llave apagada.**
+2. **IA de comprobantes.** Acá el pedido es UN texto (sin `system` ni salida estructurada): los dos documentos se piden como un
+   agregado al FINAL del mismo texto (`USER_TEXT_DOCS`; las dos viñetas son las de la fuente) y `_docsRequest` exporta
+   `{ USER_TEXT_DOCS, USER_TEXT }` (no hay esquemas). Sin `opts.payerDoc` el pedido es byte a byte el de `main` (el test lo compara
+   contra `git show main:`). Si el modelo no devuelve las claves ⇒ sin documentos.
+3. **No hay IA de auditoría de atención** (`_systemFactsForAi` / `_factsCache`): esos dos puntos de la fuente no existen acá.
+4. **Textos:** se quitó la indicación de cargar "eligiendo el origen «otro banco»" / el cierre diario (acá la carga manual no tiene
+   selector de origen ni hay cierre diario del banco): `_DNI_CBU_HAND` y el cartel dicen "cargá a mano". El confirm de la recorrida
+   dice "Las cargadas a mano no se usan".
+5. **No existe `_comprobanteForeignCbu` / `other_cbu`** en este repo: un comprobante a un CBU ajeno queda como siempre (`none`).
+6. `getConfig('cbu'` en `server.js`: 11 (en la fuente 13). admin-sw v63 → v64. Ningún test del repo listaba llaves ni versión del SW.
+
+**Límites conocidos (los de la fuente):** el DNI "por el banco" es el de QUIEN PAGÓ (si paga otra persona queda el de esa persona hasta
+que el admin general lo corrija; la alerta de "documento distinto repetido" ayuda); una carga hecha a mano no enseña DNI; un
+comprobante que no muestra el CBU/alias de destino no enseña; si hgcash no manda `fromCUIT` el DNI sale del comprobante o a mano (la
+tarjeta muestra la cobertura por banco); un cliente cuyo nombre se parece al de un titular nuestro no aprende por comprobante; cargar
+"Documentos NUESTROS" en la tarjeta al activar; los comandos escritos a mano con un CBU tipeado son texto fijo.
+
+**Verificación:** `node --check` de lo tocado; `node scripts/check-tdz.js` OK; `function` duplicadas en `server.js` y `admin.js`: ninguna;
+`node scripts/test-dni-cbu.js` 316 OK (con control de mutación); los 19 `scripts/test-*.js` exit 0. E2E local con el server REAL
+(mongod en memoria, JUGAYGANA / IA falsas en 127.0.0.1): llave apagada = 17 salidas idénticas a `main` (CBU por las 4 vías, carga por
+banco, pedido a la IA byte a byte, sin campos nuevos); prendida 29/29 (sin DNI → normal; carga automática con CUIT en rango → especial;
+95M → normal; modo manual en los dos sentidos; roles; privacidad; comprobante al especial fuera del matcheo; comprobante de un pago
+nuestro NO enseña; DNI repetido; recorrida; apagar de nuevo). **No verificado:** el webhook de Finpro de punta a punta (solo regla +
+ingreso con dobles), el panel en un navegador real (el bloque se ejecuta en el test con un DOM mínimo) y la IA real.
+
 ### 129k. 🛑 Pago DOBLE de regalos en la JUGAYGANA vieja: el `creditUserBalance` histórico reenviaba a ciegas (réplica adaptada del #240 de AUTOREEMBOLSOSjygactivo)
 **Estado: rama `fix-p0`, con DOS pasadas de auditoría independiente (visto bueno en la segunda) + una 3ª ronda chica (#129m); va a `main` tras esta ronda. Todavía no desplegado. Toca `jugaygana.js`, `server.js` (bonus del agente en la carga manual: espera acotada, barrido de pendientes y guarda del botón Bonus + comentarios), panel (`admin.js`, admin-sw v63) + 2 tests nuevos. No toca `platform.js` ni la PWA.**
 

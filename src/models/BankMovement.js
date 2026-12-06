@@ -43,6 +43,9 @@ const bankMovementSchema = new mongoose.Schema({
   fromName: { type: String, default: null },
   fromCBU: { type: String, default: null, index: true },
   fromCUIT: { type: String, default: null },
+  // #242: de dónde salió `fromCUIT` cuando es SEGURO que es el del originante: 'coelsa:<dígitos>' = consulta a Coelsa por el
+  // CVU de origen (Finpro). Sin valor por defecto: solo se escribe con "CBU por DNI" prendido. Ver dniCbu.rawDocFromMovement.
+  fromCUITSource: { type: String },
   toName: { type: String, default: null },
   toCBU: { type: String, default: null },
   toCUIT: { type: String, default: null },

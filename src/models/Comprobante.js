@@ -64,7 +64,7 @@ const comprobanteSchema = new mongoose.Schema({
   toApiBank: { type: Boolean, default: false }, // el destino es el CBU del banco con API
   bankMatchStatus: {
     type: String,
-    enum: ['none', 'pending', 'claiming', 'shadow_matched', 'auto_charged', 'manual_charged', 'matched', 'duplicate', 'needs_review'],
+    enum: ['none', 'pending', 'claiming', 'shadow_matched', 'auto_charged', 'manual_charged', 'matched', 'duplicate', 'needs_review', 'special_cbu'], // #242 special_cbu: va al CBU ESPECIAL (cuenta sin carga automática) → fuera de todo match
     default: 'none',
     index: true
   },

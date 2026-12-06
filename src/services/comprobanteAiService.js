@@ -93,6 +93,22 @@ const PROMPT = [
   ' "banco": string|null, "fecha": string|null}'
 ].join('\n');
 
+// #242 CBU por DNI: SOLO cuando el llamador lo pide (`opts.payerDoc`, función prendida) se suman dos campos al pedido: el
+// documento del que ENVÍA y el del que RECIBE, por separado. Sin `opts.payerDoc` el pedido es byte a byte el de siempre.
+// (Adaptación de este repo: acá el pedido es UN texto sin salida estructurada, así que los dos campos van como un agregado
+// al final del mismo texto; el texto de siempre queda intacto como comienzo.)
+const USER_TEXT_DOCS = [
+  PROMPT,
+  '',
+  'ADEMÁS, en este pedido sumá al MISMO objeto JSON estas dos claves (van siempre; null si no corresponde):',
+  '- documento_origen: CUIT, CUIL o DNI de quien ENVÍA el dinero (ordenante / pagador), tal cual está impreso. SOLO si figura',
+  '  en el bloque del que envía o con un rótulo que deje claro que es suyo. Si no figura, si hay un solo documento y no queda',
+  '  claro de quién es, o si dudás, null.',
+  '- documento_destino: CUIT, CUIL o DNI de quien RECIBE el dinero (destinatario / beneficiario), con la misma regla; null si',
+  '  no figura. Nunca repitas el mismo documento en los dos campos y nunca pongas el CUIT del banco o de la billetera.',
+  '"documento_origen": string|null, "documento_destino": string|null'
+].join('\n');
+
 // Extrae el primer objeto JSON de un texto (tolera fences ```json ... ``` o texto suelto).
 function parseJsonLoose(text) {
   if (!text || typeof text !== 'string') return null;
@@ -122,7 +138,8 @@ function _normCoelsa(v) {
  *   amount, originHolder, originCbu, bank, paymentDate, rawText, model } o
  *   { ok:false, error } si no se pudo analizar.
  */
-async function analyzeComprobante(content) {
+async function analyzeComprobante(content, opts) {
+  const wantDocs = !!(opts && opts.payerDoc === true); // #242
   const apiKey = getApiKey();
   if (!apiKey) return { ok: false, error: 'ANTHROPIC_API_KEY no configurada' };
 
@@ -135,7 +152,7 @@ async function analyzeComprobante(content) {
     max_tokens: 600,
     messages: [{
       role: 'user',
-      content: [imageBlock, { type: 'text', text: PROMPT }]
+      content: [imageBlock, { type: 'text', text: wantDocs ? USER_TEXT_DOCS : PROMPT }]
     }]
   };
 
@@ -155,15 +172,25 @@ async function analyzeComprobante(content) {
     const raw = textBlock ? textBlock.text : '';
     const parsed = parseJsonLoose(raw);
     if (!parsed) {
-      logger.warn(`[comprobante-ai] respuesta sin JSON parseable: ${String(raw).slice(0, 200)}`);
-      return { ok: false, error: 'Respuesta de IA sin JSON válido', rawText: raw };
+      logger.warn(`[comprobante-ai] respuesta sin JSON parseable: ${wantDocs ? '(no se registra: puede traer documentos)' : String(raw).slice(0, 200)}`);
+      // #242: si se pidieron documentos, el texto crudo puede traerlos: no se devuelve (no se guarda un documento con la lectura).
+      return { ok: false, error: 'Respuesta de IA sin JSON válido', rawText: wantDocs ? null : raw };
+    }
+
+    // #242: los documentos NO se guardan con la lectura (`rawText` va a la base): se devuelven aparte y se sacan del texto.
+    let rawOut = raw, docs = null;
+    if (wantDocs) {
+      const _doc = (v) => ((typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v))) ? (String(v).trim() || null) : null); // texto o número entero; una lista, un objeto o un booleano no es un dato confiable
+      docs = { originDoc: _doc(parsed.documento_origen), destDoc: _doc(parsed.documento_destino) };
+      const clean = Object.assign({}, parsed); delete clean.documento_origen; delete clean.documento_destino;
+      rawOut = JSON.stringify(clean);
     }
 
     const amountNum = (parsed.monto === null || parsed.monto === undefined)
       ? null
       : (Number(String(parsed.monto).replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) || null);
 
-    return {
+    return Object.assign(docs ? { payerDocs: docs } : {}, {
       ok: true,
       isComprobante: !!parsed.es_comprobante,
       confidence: typeof parsed.confianza === 'number' ? parsed.confianza : 0,
@@ -176,9 +203,9 @@ async function analyzeComprobante(content) {
       destCbu: parsed.cbu_destino ? String(parsed.cbu_destino).trim() : null,
       bank: parsed.banco ? String(parsed.banco).trim() : null,
       paymentDate: parsed.fecha ? String(parsed.fecha).trim() : null,
-      rawText: raw,
+      rawText: rawOut,
       model
-    };
+    });
   } catch (err) {
     const detail = err.response
       ? `HTTP ${err.response.status} ${JSON.stringify(err.response.data).slice(0, 200)}`
@@ -188,4 +215,4 @@ async function analyzeComprobante(content) {
   }
 }
 
-module.exports = { isEnabled, analyzeComprobante, normCoelsa: _normCoelsa, getModel };
+module.exports = { _docsRequest: { USER_TEXT_DOCS, USER_TEXT: PROMPT }, isEnabled, analyzeComprobante, normCoelsa: _normCoelsa, getModel };
