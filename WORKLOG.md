@@ -61,10 +61,17 @@ titular y lo anote mal al cliente".
    `chargeSource:'auto'` SOLO si es `auto_charged` + comprobante vinculado, y respeta un `chargeSource` propio si algún día se replica
    la bandeja. La recorrida filtra por `matchedComprobanteId` en vez de `chargeSource`. El enganche en `hgcashAutoCarga` va sin el
    `if (!assign)` (acá no hay `assign`). **No se escribe ningún campo nuevo en `BankMovement` con la llave apagada.**
-2. **IA de comprobantes.** Acá el pedido es UN texto (sin `system` ni salida estructurada): los dos documentos se piden como un
-   agregado al FINAL del mismo texto (`USER_TEXT_DOCS`; las dos viñetas son las de la fuente) y `_docsRequest` exporta
-   `{ USER_TEXT_DOCS, USER_TEXT }` (no hay esquemas). Sin `opts.payerDoc` el pedido es byte a byte el de `main` (el test lo compara
-   contra `git show main:`). Si el modelo no devuelve las claves ⇒ sin documentos.
+2. **IA de comprobantes.** Acá el pedido es UN texto (sin `system` ni salida estructurada). `USER_TEXT_DOCS` es UN pedido
+   coherente: las dos viñetas de los documentos van ANTES de "Respondé ÚNICAMENTE…" y la lista final de claves las incluye
+   (`_buildDocsText(PROMPT)`, por dos anclas; `_docsRequest` exporta `{ USER_TEXT_DOCS, USER_TEXT }`). Sin `opts.payerDoc` el pedido
+   es byte a byte el de `main` (el test lo compara contra `git show main:`). Si el modelo no devuelve las claves ⇒ sin documentos.
+   **130b (corrección de la auditoría):** la primera versión pegaba las claves al FINAL, contradiciendo "exactamente estas claves":
+   si la IA contestaba dos objetos u objeto + frase, `parseJsonLoose` daba null ⇒ comprobante en `error` y la transferencia quedaba
+   `pending` (apagada, cargaba sola). Ahora: (a) el pedido coherente de arriba; (b) si un ancla del texto base no aparece, NO tira
+   al arrancar: no se piden documentos (pedido de siempre) y un `logger.warn` una sola vez; (c) solo con documentos pedidos y si
+   `parseJsonLoose` falló, `_firstJsonObject(raw)` lee el primer objeto JSON balanceado (respeta strings y escapes; entre varios, el
+   que trae `es_comprobante`) — los documentos salen solo de ESE objeto. `parseJsonLoose` no se tocó (camino apagado idéntico).
+   **Regla:** pedir documentos nunca puede dejar en error un comprobante que apagado se leía; ante la duda, sin DNI.
 3. **No hay IA de auditoría de atención** (`_systemFactsForAi` / `_factsCache`): esos dos puntos de la fuente no existen acá.
 4. **Textos:** se quitó la indicación de cargar "eligiendo el origen «otro banco»" / el cierre diario (acá la carga manual no tiene
    selector de origen ni hay cierre diario del banco): `_DNI_CBU_HAND` y el cartel dicen "cargá a mano". El confirm de la recorrida
@@ -79,7 +86,7 @@ tarjeta muestra la cobertura por banco); un cliente cuyo nombre se parece al de 
 "Documentos NUESTROS" en la tarjeta al activar; los comandos escritos a mano con un CBU tipeado son texto fijo.
 
 **Verificación:** `node --check` de lo tocado; `node scripts/check-tdz.js` OK; `function` duplicadas en `server.js` y `admin.js`: ninguna;
-`node scripts/test-dni-cbu.js` 316 OK (con control de mutación); los 19 `scripts/test-*.js` exit 0. E2E local con el server REAL
+`node scripts/test-dni-cbu.js` 339 OK (con control de mutación; 316 antes del 130b); los 19 `scripts/test-*.js` exit 0. E2E local con el server REAL
 (mongod en memoria, JUGAYGANA / IA falsas en 127.0.0.1): llave apagada = 17 salidas idénticas a `main` (CBU por las 4 vías, carga por
 banco, pedido a la IA byte a byte, sin campos nuevos); prendida 29/29 (sin DNI → normal; carga automática con CUIT en rango → especial;
 95M → normal; modo manual en los dos sentidos; roles; privacidad; comprobante al especial fuera del matcheo; comprobante de un pago

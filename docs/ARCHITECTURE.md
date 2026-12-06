@@ -1446,8 +1446,13 @@ En el código se conservan las marcas `#242` de la fuente.
     `chargeSource` propio del movimiento manda. Después valen las reglas de `dniCbu.docFromMovement` (entrante, vinculado a ese usuario;
     hgcash `fromCUIT`; Finpro clave de `FP_ORIGIN_KEYS` / marca `fromCUITSource` / consulta a Coelsa).
   - **Comprobante** — `_dniCbuLearnFromComprobante`, reglas en `dniCbu.docFromComprobante(r, own)`; exige `own.autoOk`.
-- **IA de comprobantes (adaptación):** `analyzeComprobante(content, { payerDoc:true })` manda `USER_TEXT_DOCS` (= el texto de siempre +
-  un agregado final con las dos claves); devuelve `payerDocs` aparte y los saca de `rawText`. Sin `payerDoc`, el pedido de siempre.
+- **IA de comprobantes (adaptación):** `analyzeComprobante(content, { payerDoc:true })` manda `USER_TEXT_DOCS` (UN pedido coherente armado
+  por `_buildDocsText(PROMPT)`: las dos viñetas ANTES de "Respondé ÚNICAMENTE…" y la lista final con todas las claves); devuelve
+  `payerDocs` aparte y los saca de `rawText`. Sin `payerDoc`, el pedido de siempre (byte a byte). **Trampas (#130b):** quien cambie
+  `PROMPT` tiene que conservar las dos anclas (`_DOCS_ANCHOR_ASK` / `_DOCS_ANCHOR_END`) o el pedido con documentos se degrada al
+  de siempre (aviso en el log, sin DNI por comprobante); y con documentos pedidos, si `parseJsonLoose` falla se rescata el primer
+  objeto balanceado (`_firstJsonObject`) — pedir documentos nunca puede dejar en error un comprobante que apagado se leía. No
+  extender ese rescate al camino apagado ni tocar `parseJsonLoose`.
 - **Comprobantes — orden en `analyzeComprobanteFromMessage`:** `_dniCbuComprobanteDest` (solo configuración) → `Comprobante.create`
   (con `special_cbu` si va a la especial) → `_dniCbuAfterComprobante(...)` SIN await (notas + DNI) → matcheo del banco (salvo especial).
 - **Finpro — marca:** `_finproIngestIncoming` guarda `fromCUITSource` si el aviso trae `fromCuitSource:'coelsa'` (solo lo pone el webhook

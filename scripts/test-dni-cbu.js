@@ -870,10 +870,10 @@ const CBU_SP = mkCbu('2850590', '9409418135201'), CBU_ALL = mkCbu('0170099', '22
     const aiPath = path.join(root, 'src', 'services', 'comprobanteAiService.js');
     const posts = [];
     // (adaptado a este repo) el pedido es UN texto, sin `system` ni salida estructurada: los documentos se piden si el texto los nombra
-    let aiMode = null; const fakeAxios = { post: async (url, b) => { posts.push(b); const wants = /documento_origen/.test(b.messages[0].content[1].text); if (aiMode === 'broken') return { data: { stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text: 'no es json: documento_origen 20-12345678-6' }] } }; return { data: { stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text: JSON.stringify(Object.assign({ es_comprobante: true, confianza: 0.9, numero_operacion: '123456', codigo_coelsa: null, monto: 1000, titular_origen: 'JUAN PEREZ', cbu_origen: null, titular_destino: 'NUESTRA SALA SA', cbu_destino: CBU_SP, banco: 'X', fecha: '01/12/2026' }, wants ? (aiMode === 'garbage' ? { documento_origen: [fmtCuit(c20)], documento_destino: { cuit: fmtCuit(e30) } } : (aiMode === 'missing' ? {} : { documento_origen: fmtCuit(c20), documento_destino: fmtCuit(e30) })) : {})) }] } }; } };
-    const m = { exports: {} };
-    new Function('module', 'exports', 'require', read('src/services/comprobanteAiService.js'))(m, m.exports, (id) => (id === 'axios' ? fakeAxios : (id.endsWith('logger') ? { info() {}, warn() {}, error() {}, debug() {} } : require(id.startsWith('.') ? path.join(path.dirname(aiPath), id) : id)))); // eslint-disable-line no-new-func
-    const AI = m.exports;
+    let aiMode = null, aiRaw = null; const fakeAxios = { post: async (url, b) => { posts.push(b); const wants = /documento_origen/.test(String(b.messages[0].content[1].text)); if (aiRaw !== null && wants) return { data: { stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text: aiRaw }] } }; if (aiMode === 'broken') return { data: { stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text: 'no es json: documento_origen 20-12345678-6' }] } }; return { data: { stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text: JSON.stringify(Object.assign({ es_comprobante: true, confianza: 0.9, numero_operacion: '123456', codigo_coelsa: null, monto: 1000, titular_origen: 'JUAN PEREZ', cbu_origen: null, titular_destino: 'NUESTRA SALA SA', cbu_destino: CBU_SP, banco: 'X', fecha: '01/12/2026' }, wants ? (aiMode === 'garbage' ? { documento_origen: [fmtCuit(c20)], documento_destino: { cuit: fmtCuit(e30) } } : (aiMode === 'missing' ? {} : { documento_origen: fmtCuit(c20), documento_destino: fmtCuit(e30) })) : {})) }] } }; } };
+    const aiSrc = read('src/services/comprobanteAiService.js');
+    const loadAI = (src) => { const mm = { exports: {} }, warns = []; new Function('module', 'exports', 'require', src)(mm, mm.exports, (id) => (id === 'axios' ? fakeAxios : (id.endsWith('logger') ? { info() {}, warn(x) { warns.push(String(x)); }, error() {}, debug() {} } : require(id.startsWith('.') ? path.join(path.dirname(aiPath), id) : id)))); mm.exports._warns = warns; return mm.exports; }; // eslint-disable-line no-new-func
+    const AI = loadAI(aiSrc);
     process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-key';
     const img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     const a = await AI.analyzeComprobante(img), b0 = await AI.analyzeComprobante(img, undefined), c = await AI.analyzeComprobante(img, { payerDoc: true }), d = await AI.analyzeComprobante(img, { payerDoc: 'true' });
@@ -889,7 +889,7 @@ const CBU_SP = mkCbu('2850590', '9409418135201'), CBU_ALL = mkCbu('0170099', '22
       }
     }
     t('IA: con la función activa pide por separado documento_origen y documento_destino (pueden ser null)', c.ok && /documento_origen/.test(posts[2].messages[0].content[1].text) && /documento_destino/.test(posts[2].messages[0].content[1].text) && posts[2].messages[0].content[1].text === AI._docsRequest.USER_TEXT_DOCS && /de quien ENVÍA el dinero/.test(AI._docsRequest.USER_TEXT_DOCS) && /de quien RECIBE el dinero/.test(AI._docsRequest.USER_TEXT_DOCS) && /Nunca repitas el mismo documento en los dos campos/.test(AI._docsRequest.USER_TEXT_DOCS) && c.payerDocs.originDoc === fmtCuit(c20) && c.payerDocs.destDoc === fmtCuit(e30));
-    t('IA: lo demás del pedido no cambia (mismo modelo, mismo tope, misma imagen, mismo texto base al principio)', posts[2].model === posts[0].model && posts[2].messages[0].content[1].text.startsWith(posts[0].messages[0].content[1].text) && posts[2].max_tokens === posts[0].max_tokens && JSON.stringify(posts[2].messages[0].content[0]) === JSON.stringify(posts[0].messages[0].content[0]) && Object.keys(posts[2]).join() === Object.keys(posts[0]).join());
+    t('IA: lo demás del pedido no cambia (mismo modelo, mismo tope, misma imagen)', posts[2].model === posts[0].model && posts[2].max_tokens === posts[0].max_tokens && JSON.stringify(posts[2].messages[0].content[0]) === JSON.stringify(posts[0].messages[0].content[0]) && Object.keys(posts[2]).join() === Object.keys(posts[0]).join());
     t('IA: lo que decide hoy (monto, destino, N° de operación) sale igual con y sin documentos', ['amount', 'destCbu', 'destHolder', 'originHolder', 'operationNumber', 'isComprobante', 'confidence', 'paymentDate'].every((k) => JSON.stringify(a[k]) === JSON.stringify(c[k])));
     t('IA: los documentos NO quedan en el texto que se guarda con el comprobante', !/documento_|20-?12345678/.test(c.rawText) && /numero_operacion/.test(c.rawText));
     aiMode = 'garbage'; const g9 = await AI.analyzeComprobante(img, { payerDoc: true });
@@ -899,6 +899,85 @@ const CBU_SP = mkCbu('2850590', '9409418135201'), CBU_ALL = mkCbu('0170099', '22
     aiMode = 'broken'; const e9 = await AI.analyzeComprobante(img, { payerDoc: true }), e9b = await AI.analyzeComprobante(img);
     t('IA: si la respuesta no se pudo leer, con documentos pedidos NO se devuelve el texto crudo (podría traer un documento); sin pedirlos, como siempre', e9.ok === false && e9.rawText === null && e9b.ok === false && /no es json/.test(e9b.rawText));
     aiMode = null;
+
+    // ---- #242 (corrección de la auditoría): el pedido con documentos es UN pedido coherente y nunca hace perder una lectura ----
+    {
+      const T0 = AI._docsRequest.USER_TEXT, T1 = AI._docsRequest.USER_TEXT_DOCS;
+      const ask = 'Respondé ÚNICAMENTE con un objeto JSON válido', count = (h, n) => h.split(n).length - 1;
+      t('IA: el pedido con documentos es UN solo pedido: las dos viñetas van ANTES de "Respondé ÚNICAMENTE…" y hay UNA lista de claves',
+        typeof T1 === 'string' && count(T1, ask) === 1 && count(T1, 'exactamente estas claves') === 1 && count(T1, 'ADEMÁS') === 0
+        && T1.indexOf('- documento_origen:') > T1.indexOf('- fecha:') && T1.indexOf('- documento_origen:') < T1.indexOf('- documento_destino:') && T1.indexOf('- documento_destino:') < T1.indexOf(ask)
+        && count(T1, '{"es_comprobante"') === 1 && count(T1, '}') === 1 && T1.endsWith(' "banco": string|null, "fecha": string|null,\n "documento_origen": string|null, "documento_destino": string|null}')
+        && T1.indexOf('"documento_origen": string|null') > T1.indexOf('{"es_comprobante"'));
+      {
+        // sacando SOLO lo agregado queda el texto de siempre, byte a byte (nada más se tocó)
+        const i = T1.indexOf('\n- documento_origen:'), j = T1.indexOf('\n\n' + ask);
+        const back = (T1.slice(0, i) + T1.slice(j)).replace(',\n "documento_origen": string|null, "documento_destino": string|null}', '}');
+        t('IA: sacando las dos viñetas y las dos claves queda el texto de siempre, byte a byte', i > 0 && j > i && back === T0);
+        const keysOf = (x) => (x.slice(x.indexOf('{"es_comprobante"')).match(/"([a-z_]+)":/g) || []).join();
+        t('IA: la lista final de claves trae TODAS las de siempre + las dos nuevas, en ese orden', keysOf(T1) === keysOf(T0) + ',"documento_origen":,"documento_destino":' && keysOf(T0).split(',').length === 11);
+      }
+      const baseObj = { es_comprobante: true, confianza: 0.9, numero_operacion: '123456', codigo_coelsa: null, monto: 1000, titular_origen: 'JUAN PEREZ', cbu_origen: null, titular_destino: 'NUESTRA SALA SA', cbu_destino: CBU_SP, banco: 'X', fecha: '01/12/2026' };
+      const docsObj = { documento_origen: fmtCuit(c20), documento_destino: fmtCuit(e30) };
+      const same = (r) => r && r.ok === true && ['amount', 'destCbu', 'destHolder', 'originHolder', 'operationNumber', 'isComprobante', 'confidence', 'paymentDate'].every((k) => JSON.stringify(a[k]) === JSON.stringify(r[k]));
+      const noLeak = (r) => typeof r.rawText === 'string' && !/documento_|12345678/.test(r.rawText) && /numero_operacion/.test(r.rawText);
+      const RAWS = {
+        two: JSON.stringify(baseObj) + '\n' + JSON.stringify(docsObj),
+        twoRev: JSON.stringify(docsObj) + '\n' + JSON.stringify(baseObj),
+        prose: JSON.stringify(baseObj) + '\nAdemás: {documento_origen: ' + fmtCuit(c20) + '}',
+        proseDocs: 'Lectura: ' + JSON.stringify(Object.assign({}, baseObj, docsObj)) + '\nListo {ok}.',
+        fence: '```json\n' + JSON.stringify(Object.assign({}, baseObj, docsObj)) + '\n```',
+        fenceProse: '```json\n' + JSON.stringify(baseObj) + '\n```\nEl documento del que envía es {' + fmtCuit(c20) + '}.',
+        esc: JSON.stringify(Object.assign({}, baseObj, { banco: 'X" }' })) + '\n' + JSON.stringify(docsObj),
+        strings: JSON.stringify(Object.assign({}, baseObj, { titular_origen: 'JUAN } {"PEREZ\\" }', banco: '}{' })) + '\n' + JSON.stringify(docsObj)
+      };
+      const run = async (svc, raw) => { aiRaw = raw; try { return await svc.analyzeComprobante(img, { payerDoc: true }); } finally { aiRaw = null; } };
+      const r2 = await run(AI, RAWS.two), r2r = await run(AI, RAWS.twoRev), rp = await run(AI, RAWS.prose), rpd = await run(AI, RAWS.proseDocs), rf = await run(AI, RAWS.fence), rfp = await run(AI, RAWS.fenceProse), rs = await run(AI, RAWS.strings), resc = await run(AI, RAWS.esc);
+      t('IA: DOS objetos (la lectura + otro con los documentos) ⇒ se lee la lectura como siempre; sin documentos (ante la duda, sin DNI)', same(r2) && r2.payerDocs.originDoc === null && r2.payerDocs.destDoc === null && noLeak(r2));
+      t('IA: dos objetos al revés (los documentos primero) ⇒ igual vale la lectura (el objeto con `es_comprobante`), sin documentos', same(r2r) && r2r.payerDocs.originDoc === null && r2r.payerDocs.destDoc === null && noLeak(r2r));
+      t('IA: objeto + una frase con llaves ⇒ se lee el objeto; lo que diga la frase no se toma ni se guarda', same(rp) && rp.payerDocs.originDoc === null && noLeak(rp));
+      t('IA: texto + objeto completo + frase ⇒ se lee, y los documentos del MISMO objeto sí valen', same(rpd) && rpd.payerDocs.originDoc === fmtCuit(c20) && rpd.payerDocs.destDoc === fmtCuit(e30) && noLeak(rpd));
+      t('IA: un objeto dentro de ```json ⇒ se lee con sus documentos (camino de siempre)', same(rf) && rf.payerDocs.originDoc === fmtCuit(c20) && rf.payerDocs.destDoc === fmtCuit(e30) && noLeak(rf));
+      t('IA: ```json + una frase después ⇒ se lee el objeto', same(rfp) && rfp.payerDocs.originDoc === null && noLeak(rfp));
+      t('IA: llaves y comillas escapadas DENTRO de un string no cortan el objeto', rs.ok === true && rs.amount === 1000 && rs.originHolder === 'JUAN } {"PEREZ\\" }' && rs.bank === '}{' && rs.payerDocs.originDoc === null && !/documento_/.test(rs.rawText));
+      {
+        // sin pedir documentos nada de esto cambia: el camino apagado sigue con `parseJsonLoose` tal cual (y `main` contesta igual)
+        const offSvc = loadAI(aiSrc);
+        const offRaw = async (raw) => { const keep = fakeAxios.post; fakeAxios.post = async (u, b) => { posts.push(b); return { data: { stop_reason: 'end_turn', model: 'm', content: [{ type: 'text', text: raw }] } }; }; try { return await offSvc.analyzeComprobante(img); } finally { fakeAxios.post = keep; } };
+        const o2 = await offRaw(RAWS.two), of = await offRaw(RAWS.fence);
+        t('IA: SIN documentos pedidos el parseo es el de siempre (dos objetos ⇒ error con el texto crudo, como en `main`; ```json ⇒ se lee)', o2.ok === false && o2.rawText === RAWS.two && of.ok === true && !('payerDocs' in of) && of.rawText === RAWS.fence);
+        let mainSrc = null; try { mainSrc = require('child_process').execFileSync('git', ['show', 'main:src/services/comprobanteAiService.js'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (_) { mainSrc = null; }
+        if (mainSrc && !/payerDoc/.test(mainSrc)) {
+          const cut = (x) => { const i = x.indexOf('function parseJsonLoose('), j = x.indexOf('\n}\n', i); return i === -1 || j === -1 ? null : x.slice(i, j + 3); };
+          t('IA: `parseJsonLoose` es byte a byte la de `main`', cut(mainSrc) !== null && cut(mainSrc) === cut(aiSrc));
+        }
+      }
+      // control de mutación
+      const mAI = (x, y) => loadAI(mut(aiSrc, x, y));
+      t('mutación: sin el rescate del primer objeto → "dos objetos" queda en error (se nota)', (await run(mAI('if (!parsed && wantDocs) parsed = _firstJsonObject(raw);', ''), RAWS.two)).ok === false);
+      t('mutación: el rescate sin respetar strings → las llaves dentro de un string lo rompen (se nota)', !same(await run(mAI("if (ch === '\"') inStr = true;\n    else if (ch === '{') depth++;", "if (ch === '{') depth++;"), RAWS.strings)));
+      t('mutación: el rescate sin respetar escapes → una comilla escapada lo rompe (se nota)', same(resc) && resc.bank === 'X" }' && !same(await run(mAI("else if (ch === '\\\\') esc = true;", ''), RAWS.esc)));
+      t('mutación: quedarse con el primer objeto aunque no sea la lectura → "documentos primero" pierde la lectura (se nota)', !same(await run(mAI("if (Object.prototype.hasOwnProperty.call(o, 'es_comprobante')) return o;", 'return o;'), RAWS.twoRev)));
+      t('mutación: el rescate también SIN documentos pedidos → cambia el camino apagado (se nota)', await (async () => { const sv = mAI('if (!parsed && wantDocs) parsed = _firstJsonObject(raw);', 'if (!parsed) parsed = _firstJsonObject(raw);'); const keep = fakeAxios.post; fakeAxios.post = async () => ({ data: { content: [{ type: 'text', text: RAWS.two }] } }); try { return (await sv.analyzeComprobante(img)).ok === true; } finally { fakeAxios.post = keep; } })());
+      t('mutación: las viñetas DESPUÉS de "Respondé ÚNICAMENTE…" (agregado al final) → se nota', (() => { const sv = mAI("return base.slice(0, i) + '\\n' + _DOCS_BULLETS + base.slice(i, base.length - _DOCS_ANCHOR_END.length) + _DOCS_KEYS_END;", "return base + '\\n' + _DOCS_BULLETS + _DOCS_KEYS_END;"); const x = sv._docsRequest.USER_TEXT_DOCS; return !(x.indexOf('- documento_destino:') < x.indexOf(ask)) || count(x, '}') !== 1; })());
+
+      // ancla faltante ⇒ degrada (pedido de siempre, sin documentos), sin tirar al cargar, con UN aviso
+      for (const [name, x, y] of [
+        ['cambió "Respondé ÚNICAMENTE…"', "'Respondé ÚNICAMENTE con un objeto JSON válido, sin texto adicional, sin markdown, con',", "'Contestá SOLO con un objeto JSON válido, sin texto adicional, sin markdown, con',"],
+        ['cambió el cierre de la lista de claves', "' \"banco\": string|null, \"fecha\": string|null}'\n].join('\\n');", "' \"banco\": string|null, \"fecha\": string|null }'\n].join('\\n');"],
+        ['el texto base ya nombra documentos', "'- fecha: fecha y hora que figura en el comprobante, tal cual (string).',", "'- fecha: fecha y hora que figura en el comprobante, tal cual (string).', '- documento_x: otro.',"]
+      ]) {
+        let sv = null, threw = false; try { sv = mAI(x, y); } catch (_) { threw = true; }
+        const n0 = posts.length; let q1 = null, q2 = null, q3 = null;
+        if (sv) { q1 = await sv.analyzeComprobante(img, { payerDoc: true }); q2 = await sv.analyzeComprobante(img, { payerDoc: true }); q3 = await sv.analyzeComprobante(img); }
+        t('IA: ancla faltante (' + name + ') ⇒ no tira al cargar, no pide documentos (pedido de siempre), la lectura sigue y avisa UNA vez',
+          !threw && sv && sv._docsRequest.USER_TEXT_DOCS === null && q1.ok === true && q2.ok === true && !('payerDocs' in q1) && q1.amount === 1000
+          && posts.length === n0 + 3 && posts[n0].messages[0].content[1].text === sv._docsRequest.USER_TEXT && JSON.stringify(posts[n0]) === JSON.stringify(posts[n0 + 2]) && JSON.stringify(q1) === JSON.stringify(q3)
+          && sv._warns.filter((w) => /no se pudo armar el pedido con documentos/.test(w)).length === 1);
+      }
+      t('IA: con el texto de hoy el pedido con documentos SÍ se arma (no hay aviso de degradación)', typeof T1 === 'string' && AI._warns.filter((w) => /no se pudo armar/.test(w)).length === 0);
+      t('mutación: sin la degradación, un ancla faltante manda un pedido roto (se nota)', await (async () => { const sv = loadAI(mut(mut(aiSrc, "'Respondé ÚNICAMENTE con un objeto JSON válido, sin texto adicional, sin markdown, con',", "'Contestá SOLO con un objeto JSON válido, sin texto adicional, sin markdown, con',"), 'if (wantDocs && !USER_TEXT_DOCS) {', 'if (false) {')); const n0 = posts.length; await sv.analyzeComprobante(img, { payerDoc: true }).catch(() => null); return posts[n0].messages[0].content[1].text !== sv._docsRequest.USER_TEXT; })());
+    }
   }
 
   // =====================================================================================================================
