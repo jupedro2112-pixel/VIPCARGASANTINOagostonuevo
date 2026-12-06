@@ -187,6 +187,10 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   `ensureSession()` un enfriamiento de 30 s tras 3 logins fallidos: no quitarlos sin medir. Una ruta HTTP nueva que regale DESPUÉS de
   otra operación ya hecha (como el bonus del agente en la carga manual, bloque `// ===== #129l BONUS DEL AGENTE`, no renombrar) lo
   espera con tope (`LOTE_MANUAL_WAIT_MS` + cierre en segundo plano) y nunca dice "reintentá" si quedó ambiguo o pendiente.
+  **#129m:** un pendiente que quedó sin cierre (el proceso murió) lo avisa UNA vez el barrido `_agentBonusPendingSweep` (bloque
+  `// ===== #129m BONUS DEL AGENTE`, no renombrar): **solo marca y avisa — nunca hacerlo acreditar ni reintentar**, y no bajar los
+  2 minutos de espera (pisaría al cierre normal). `/api/admin/bonus` contesta 409 `BONUS_PENDING` si el cliente tiene un bonus de
+  carga sin cerrar (15 min) salvo `force:true`. Todo cierre nuevo de un bonus de carga deja `metadata.depositTxId` en su Transaction.
   Test: `node scripts/test-agent-bonus-bounded.js`.
 - **Referidos** (#105): la comisión es % sobre el NETWIN y la tasa sale SIEMPRE de
   `referralTierService.resolveReferralRate(user)` (override > niveles por referidos

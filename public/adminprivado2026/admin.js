@@ -3434,7 +3434,11 @@ async function handleWithdraw() {
     }
 }
 
-async function handleDirectBonus() {
+async function handleDirectBonus(force) {
+    // #129m: `force === true` solo cuando el agente confirmó darlo igual tras el aviso de "bonus pendiente" (409 BONUS_PENDING).
+    // (El botón llama a esta función con el evento del click como primer argumento: por eso la comparación estricta.)
+    const forceBonus = force === true;
+    let askForce = null;
     const amount = parseFloat(document.getElementById('bonusAmount').value);
     const description = document.getElementById('bonusDesc').value;
     const confirmBtn = document.getElementById('confirmBonus');
@@ -3458,7 +3462,7 @@ async function handleDirectBonus() {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${currentToken}`
             },
-            body: JSON.stringify({
+            body: JSON.stringify(forceBonus ? { userId: selectedUserId, amount, description, force: true } : {
                 userId: selectedUserId,
                 amount,
                 description
@@ -3467,6 +3471,10 @@ async function handleDirectBonus() {
 
         const data = await response.json();
 
+        if (response.status === 409 && data && data.needsForce === true && !forceBonus) {
+            askForce = String(data.error || 'Este cliente tiene un bonus sin confirmar.');
+            return; // el `finally` suelta el botón y después se pregunta
+        }
         if (!response.ok) {
             throw new Error(data.error || 'Error al aplicar bonus');
         }
@@ -3484,6 +3492,11 @@ async function handleDirectBonus() {
         showToast(error.message || 'Error al aplicar bonus', 'error');
     } finally {
         setButtonLoading(confirmBtn, false, 'Confirmar Bonus');
+        if (askForce) {
+            showToast(askForce, 'error');
+            // Cuadro nativo: el texto del servidor va como dato, nunca dentro de un atributo del HTML.
+            if (window.confirm('⚠️ ' + askForce + '\n\n¿Ya miraste el saldo y querés darle este bonus IGUAL?')) handleDirectBonus(true);
+        }
     }
 }
 

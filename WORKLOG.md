@@ -9,7 +9,7 @@
 ## Sesión 2026-12-06
 
 ### 129k. 🛑 Pago DOBLE de regalos en la JUGAYGANA vieja: el `creditUserBalance` histórico reenviaba a ciegas (réplica adaptada del #240 de AUTOREEMBOLSOSjygactivo)
-**Estado: rama `fix-p0` (resguardo `184784a` + 2ª ronda #129l encima, todavía no en `main` ni desplegado). Toca `jugaygana.js`, `server.js` (bonus del agente en la carga manual + comentarios), panel (`admin.js`, admin-sw v62) + 2 tests nuevos. No toca `platform.js` ni la PWA.**
+**Estado: rama `fix-p0`, con DOS pasadas de auditoría independiente (visto bueno en la segunda) + una 3ª ronda chica (#129m); va a `main` tras esta ronda. Todavía no desplegado. Toca `jugaygana.js`, `server.js` (bonus del agente en la carga manual: espera acotada, barrido de pendientes y guarda del botón Bonus + comentarios), panel (`admin.js`, admin-sw v63) + 2 tests nuevos. No toca `platform.js` ni la PWA.**
 
 **El defecto.** Acá había DOS funciones de regalo. `creditUserBalanceVerified` (lotes, % de la ruleta, bono general, historias,
 sorteos) ya verificaba por saldo. Pero la **histórica `creditUserBalance`** — la que usan reembolsos (diario / semanal / mensual),
@@ -78,6 +78,26 @@ HTML ya no se reenvía a los 5 s sino después de verificar (medido: procesado �
   ambiguo: `_alertMoneyAmbiguous`; fallo limpio: recién ahí la nota "reintentá el bonus". No cambia qué se acredita.
   De paso: la nota "BONUS NO APLICADO… reintentá" y el toast del panel ya NO salen cuando el bonus quedó ambiguo (decían "reintentá"
   junto a la alerta 🛑 que dice lo contrario) — panel `admin.js` + admin-sw **v62**. Test: `node scripts/test-agent-bonus-bounded.js`.
+- **#129m — 3ª ronda (lo que marcó la 2ª auditoría): bonus del agente PENDIENTE sin cierre.** El cierre en segundo plano vive en
+  memoria: si el proceso muere antes (deploy / reinicio), la carga quedaba con `metadata.bonusPending:true` para siempre, sin aviso,
+  y nada impedía que el agente repitiera el bonus a mano. Bloque `// ===== #129m BONUS DEL AGENTE` de `server.js`:
+  - **(a) Barrido `_agentBonusPendingSweep`** (a los 90 s de arrancar y cada 5 min, en cada instancia): cargas `type:'deposit'` con
+    `bonusPending` sin `bonusLate`, de más de 2 min y menos de 3 días (índice `{type, timestamp}`, tope 50, `maxTimeMS` 15 s). Marca
+    `metadata.bonusPendingAlertedAt` con un update CONDICIONAL (sigue pendiente, sin cierre, sin marca) y SOLO quien la puso llama a
+    `_alertMoneyAmbiguous` ("verificá en la plataforma si entró ANTES de repetirlo") ⇒ una vez entre instancias y reinicios.
+    **No acredita, no reintenta, no crea Transaction.** Si el cierre llegó a registrar la bonificación (ahora la Transaction `bonus`
+    del cierre lleva `metadata.depositTxId`) y solo faltó anotar la carga, el barrido completa la anotación y no alerta.
+    Por qué 2 min alcanzan: la carga se guarda ≥ 20 s después de empezar el crédito y el crédito tiene 45 s de presupuesto ⇒ un cierre
+    vivo anota a lo sumo ~25–30 s después de guardada la carga, corra en la instancia que corra.
+    Límite: si la alerta misma falla después de marcar (base caída), no se repite — queda el `logger.error` con la carga.
+  - **(b) Guarda en `/api/admin/bonus`:** carga del cliente con bonus pendiente sin cerrar en los últimos 15 min ⇒ **409**
+    (`code:'BONUS_PENDING'`, `needsForce:true`, texto con monto y minutos) salvo `force:true` (booleano) en el body. Si no se puede
+    leer la base, el bonus manual NO queda frenado (se loguea). Panel: el botón Bonus muestra el texto y pregunta con un cuadro de
+    confirmación; al aceptar reenvía con `force:true` (nada del servidor dentro del HTML) — admin-sw **v63**.
+  - **Test:** `scripts/test-agent-bonus-bounded.js` suma el barrido (dos instancias a la vez sobre la misma base, pasadas repetidas,
+    base caída) y la guarda, con 11 mutaciones detectadas: 22 comprobaciones. `scripts/test-credit-no-blind-resend.js` suma los 3
+    huecos de la auditoría (dos rechazos lentos + envío colgado ⇒ AMBIGUO; corte de los 30 s; espera de la verificación con
+    presupuesto) y sus 3 mutaciones: 71 comprobaciones.
 - **Otras rutas que esperan el regalo en línea** (revisado, sin tocar): reembolsos ×3, ruleta (giro y reintento), fueguito, bono
   manual y sorteos esperan UNA llamada ⇒ ≤ ~45 s. La devolución de un retiro rechazado hace fichas (`depositToUser`, hasta 20 s) +
   parte bono (≤ 45 s) en serie: puede pasar de 60 s con la plataforma caída.

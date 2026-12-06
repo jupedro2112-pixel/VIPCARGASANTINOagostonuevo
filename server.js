@@ -9537,7 +9537,8 @@ app.post('/api/admin/deposit', authMiddleware, depositorMiddleware, async (req, 
                   id: uuidv4(), type: 'bonus', amount: _agAmt, username: user.username, userId: user.id,
                   description: `Bonificación incluida en depósito de $${amount}`,
                   adminId: req.user?.userId, adminUsername: req.user?.username, adminRole: req.user?.role || 'admin',
-                  transactionId: lr.data?.transfer_id, ..._giftMeta(lr), timestamp: new Date()
+                  transactionId: lr.data?.transfer_id, timestamp: new Date(),
+                  metadata: Object.assign({ depositTxId: _depositTxId }, _giftMetaFields(lr)) // #129m: el barrido reconoce el cierre por `depositTxId`
                 });
               } catch (txErr) { logger.error(`[deposit] cierre tardío del bonus: no se pudo registrar la bonificación de ${user.username} ($${_agAmt}): ${txErr.message}`); }
               await _markTx({ bonus: _agAmt, 'metadata.bonusLate': 'applied' }, { 'metadata.bonusAmbiguous': 1, 'metadata.bonusPending': 1, 'metadata.bonusFailureReason': 1 });
@@ -10417,6 +10418,23 @@ app.post('/api/admin/bonus', authMiddleware, depositorMiddleware, async (req, re
     const bonusAmount = parseFloat(amount);
     if (isNaN(bonusAmount) || bonusAmount <= 0) {
       return res.status(400).json({ error: 'Monto de bonificación inválido' });
+    }
+
+    // #129m GUARDA bonus pendiente: si una carga reciente de este cliente tiene el bonus del agente todavía confirmándose (o quedó sin
+    // cierre), darle otro bonus ahora puede pagarle dos veces. 409 con el motivo; el panel pregunta y reenvía con `force:true`.
+    if (!(req.body && req.body.force === true)) {
+      let _pendDep = null;
+      try { _pendDep = await _agentBonusPendingFor(bonusUser.id); }
+      catch (pendErr) { logger.warn(`[bonus] no se pudo mirar si hay un bonus pendiente de ${resolvedUsername}: ${pendErr.message}`); } // sin lectura no se frena el bonus manual
+      if (_pendDep) {
+        const _pb = Math.round(Number(_pendDep.metadata && _pendDep.metadata.requestedBonus) || 0).toLocaleString('es-AR');
+        const _pm = Math.max(1, Math.round((Date.now() - new Date(_pendDep.timestamp).getTime()) / 60000));
+        logger.warn(`[bonus] FRENADO admin=${req.user?.username} user=${resolvedUsername} amount=$${bonusAmount}: bonus de $${_pb} pendiente sin cerrar en la carga ${_pendDep.id}`);
+        return res.status(409).json({
+          error: `Este cliente tiene un BONUS de $${_pb} de una carga de hace ${_pm} min que todavía NO está confirmado (pudo haber entrado). Verificá su saldo en la plataforma antes de darle otro: si ya entró, no lo repitas.`,
+          code: 'BONUS_PENDING', needsForce: true
+        });
+      }
     }
 
     // Pasamos jugayganaUserId guardado para saltearse el lookup en ShowUsers.
@@ -25709,6 +25727,79 @@ app.get('/api/admin/reactivacion/stats', authMiddleware, adminMiddleware, async 
   }
 });
 
+
+// ===== #129m BONUS DEL AGENTE — pendientes sin cierre (no renombrar: el test recorta el bloque por estos comentarios)
+// El bonus del agente que quedó acreditándose en segundo plano (#129l) se cierra en memoria (`_agentBonusLate`). Si el proceso muere
+// antes (deploy, reinicio), la carga queda con `metadata.bonusPending:true` para siempre y nadie avisa: el bonus pudo haber entrado o no.
+//   (a) BARRIDO `_agentBonusPendingSweep`: busca cargas con `bonusPending` sin `bonusLate`, de más de 2 minutos y de menos de 3 días,
+//       y avisa UNA sola vez (`_alertMoneyAmbiguous`). NO acredita, NO reintenta, NO crea Transaction: solo marca y avisa.
+//       · ¿Por qué 2 minutos alcanzan? La carga se GUARDA cuando la request termina, o sea ≥ 20 s (LOTE_MANUAL_WAIT_MS) después de
+//         empezar el crédito; el crédito tiene un presupuesto de 45 s (CREDIT_BUDGET_MS) ⇒ el cierre normal empieza a lo sumo ~25 s
+//         después de guardada la carga, y anotar el resultado es una escritura. A los 2 minutos un cierre vivo ya terminó, corra en
+//         la instancia que corra.
+//       · Una sola vez entre instancias y reinicios: la marca `metadata.bonusPendingAlertedAt` se pone con un update CONDICIONAL
+//         (sigue pendiente, sin cierre y sin marca) ANTES de avisar; solo avisa quien la puso.
+//       · Si el cierre llegó a registrar la bonificación (Transaction `bonus` con `metadata.depositTxId`) pero no pudo anotar la
+//         carga, el barrido completa esa anotación y NO alerta (el bonus entró).
+//   (b) GUARDA `_agentBonusPendingFor` (la usa `/api/admin/bonus`): carga del usuario con bonus pendiente sin cerrar en los últimos
+//       15 minutos ⇒ 409 salvo `force:true` (el agente no ve el bonus y lo repite a mano = bonus doble).
+const AGENT_BONUS_SWEEP_EVERY_MS = 5 * 60 * 1000;
+const AGENT_BONUS_PENDING_MIN_AGE_MS = 2 * 60 * 1000;
+const AGENT_BONUS_PENDING_MAX_AGE_MS = 3 * 24 * 3600 * 1000;
+const AGENT_BONUS_GUARD_WINDOW_MS = 15 * 60 * 1000;
+const AGENT_BONUS_OPEN = { 'metadata.bonusPending': true, 'metadata.bonusLate': { $exists: false } };
+let _agentBonusSweepRunning = false;
+async function _agentBonusPendingSweep(nowMs) {
+  if (_agentBonusSweepRunning) return { skipped: true };
+  _agentBonusSweepRunning = true;
+  const out = { seen: 0, alerted: 0, closed: 0 };
+  try {
+    const now = Number(nowMs) || Date.now();
+    // Índice { type, timestamp }: rango de fecha de 3 días, tope de 50 por pasada.
+    const rows = await Transaction.find(Object.assign({
+      type: 'deposit',
+      timestamp: { $gte: new Date(now - AGENT_BONUS_PENDING_MAX_AGE_MS), $lte: new Date(now - AGENT_BONUS_PENDING_MIN_AGE_MS) },
+      'metadata.bonusPendingAlertedAt': { $exists: false }
+    }, AGENT_BONUS_OPEN)).select('id userId username amount timestamp metadata').sort({ timestamp: -1 }).limit(50).maxTimeMS(15000).lean();
+    for (const row of rows) {
+      out.seen++;
+      const bonusAmt = Number(row.metadata && row.metadata.requestedBonus) || 0;
+      // ¿El cierre registró la bonificación y solo faltó anotar la carga? Entonces entró: se completa la anotación, sin alerta.
+      let closedTx = null;
+      try {
+        closedTx = await Transaction.findOne({ userId: row.userId, type: 'bonus', timestamp: { $gte: new Date(new Date(row.timestamp).getTime() - 5 * 60 * 1000) }, 'metadata.depositTxId': row.id }).select('id').maxTimeMS(8000).lean();
+      } catch (e) { logger.warn(`[deposit] barrido de bonus pendientes: no se pudo buscar el cierre de la carga ${row.id}: ${e.message}`); continue; } // sin saber, no se marca: se mira en la próxima pasada
+      if (closedTx) {
+        const fix = await Transaction.updateOne(Object.assign({ id: row.id }, AGENT_BONUS_OPEN),
+          { $set: { bonus: bonusAmt, 'metadata.bonusLate': 'applied' }, $unset: { 'metadata.bonusPending': 1, 'metadata.bonusAmbiguous': 1, 'metadata.bonusFailureReason': 1 } });
+        if (fix && (fix.modifiedCount || fix.nModified)) out.closed++;
+        continue;
+      }
+      // Marca CONDICIONAL antes de avisar: solo UNA instancia la pone (las demás ven modifiedCount 0 y no avisan).
+      const mark = await Transaction.updateOne(Object.assign({ id: row.id, 'metadata.bonusPendingAlertedAt': { $exists: false } }, AGENT_BONUS_OPEN),
+        { $set: { 'metadata.bonusPendingAlertedAt': new Date() } });
+      if (!mark || !(mark.modifiedCount || mark.nModified)) continue;
+      out.alerted++;
+      logger.error(`[deposit] bonus del agente PENDIENTE SIN CIERRE: carga ${row.id} de ${row.username} ($${row.amount}), bonus $${bonusAmt} — se avisa para verificar a mano`);
+      await _alertMoneyAmbiguous('Bonus del agente en la carga manual SIN CONFIRMAR — verificá en la plataforma si entró ANTES de repetirlo',
+        row.userId, row.username, bonusAmt,
+        `el bonus quedó acreditándose en segundo plano y no se registró el resultado (la app se reinició o el cierre no terminó); carga de $${Number(row.amount).toLocaleString('es-AR')} del ${new Date(row.timestamp).toISOString()}`
+      ).catch((e) => logger.error(`[deposit] barrido de bonus pendientes: la alerta de la carga ${row.id} falló: ${e && e.message}`));
+    }
+  } catch (e) {
+    logger.warn(`[deposit] barrido de bonus pendientes falló: ${e.message}`);
+  } finally { _agentBonusSweepRunning = false; }
+  return out;
+}
+// Carga reciente del usuario con el bonus del agente todavía sin cerrar (null = no hay). Índice { userId, timestamp }.
+async function _agentBonusPendingFor(userId, nowMs) {
+  if (!userId) return null;
+  const now = Number(nowMs) || Date.now();
+  return Transaction.findOne(Object.assign({ userId, type: 'deposit', timestamp: { $gte: new Date(now - AGENT_BONUS_GUARD_WINDOW_MS) } }, AGENT_BONUS_OPEN))
+    .select('id amount timestamp metadata').sort({ timestamp: -1 }).maxTimeMS(8000).lean();
+}
+setTimeout(() => { _agentBonusPendingSweep().catch(() => {}); setInterval(() => { _agentBonusPendingSweep().catch(() => {}); }, AGENT_BONUS_SWEEP_EVERY_MS); }, 90 * 1000);
+// ===== fin #129m BONUS DEL AGENTE pendientes =====
 
 // ===== #271 SORTEOS (#128 de este repo: réplica de BUFFALOGIROX #271 → #271d, adaptada a JUGAYGANA) =====
 // ============================================================
