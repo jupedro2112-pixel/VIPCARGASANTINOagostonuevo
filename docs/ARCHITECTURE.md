@@ -1435,6 +1435,21 @@ En el código se conservan las marcas `#242` de la fuente.
   banco se suma a `BANK_KEYS`.
 - **Llaves:** `featureFlags.dniCbu` + `Config['dniCbu']` (`enabled, desde, hasta, cbu, alias, titular, banco, ownDocs`). `dniCbu.normalizeConfig`
   solo da `active:true` con todo completo y válido. `_dniCbuActive()` devuelve la config activa o `null`.
+- **Varias cuentas especiales con tope y rotación (#132, réplica #244):** `Config['dniCbu'].accounts[]` (hasta 3, clave fija por fila `s1`–`s3`,
+  `limitDay` / `limitMonth` en pesos o null, `paused`) + `onAllFull` (`normal` = todas llenas ⇒ el CBU de todos; `restart` = otra
+  vuelta: tope DIARIO × vuelta, el MENSUAL es duro). Forma vieja de una cuenta ⇒ `s1` (el valor nuevo repite arriba la 1ª sin pausar).
+  `dniCbu.pickAccount(cfg, usage)` elige SIN estado la primera sin pausar que no llegó al tope; `_cbuForUser` la muestra (devuelve
+  además `acctKey`; `why:'full'` si todas llenas con `normal`) y la anota en `User.cbuShownKey` / `cbuShownCbu` / `cbuShownAt` (sin
+  esperar, condicional). Lo cargado: `_dniCbuDepositAcct(user, origin, movementId)` (en `/api/admin/deposit`, antes del
+  `Transaction.create`, nunca frena la carga) marca `metadata.dniCbuAcct` + `dniCbuCbu` según el comprobante especial reciente (24 h,
+  `Comprobante.dniCbuAcct` / `dniCbuCbu`) o la cuenta mostrada, SIEMPRE por CBU (las filas se pueden reordenar). **Adaptación de este
+  repo:** la carga manual no tiene selector de origen ni vínculo con un movimiento del banco ⇒ se llama con `(user, null, null)` (las
+  reglas puras siguen excluyendo origen `hgcash` / `movementId` por si se replican). Después del create, `_dniCbuUsageTouch()`.
+  `_dniCbuUsage` agrega hoy / mes argentino (`dniCbu.artBounds`) las marcadas sin `metadata.movementId` (índice parcial
+  `dniCbuAcct_ts`); `usageForCfg` las asigna a cada cuenta por su CBU. Memoria 20 s (con generación), 5 s sin reintentar tras un
+  fallo; sin lectura ⇒ la primera cuenta. La tarjeta (`_dniCbuPanelState`) devuelve `usage` + `inUse` (cuál está EN USO, vuelta,
+  todas llenas) y el cartel del chat (`_dniCbuUserCard.shown`) la última cuenta mostrada. Despliegue por tandas: no tocar la tarjeta
+  mientras convivan instancias viejas (una vieja guardaría la forma de una sola cuenta).
 - **Archivos:** `src/services/dniCbu.js` (reglas puras, idéntico a la fuente), bloque `// ===== #242 CBU POR DNI` de `server.js`, bloque
   `#242` de `admin.js`.
 - **Decisión:** `_cbuForUser(userId)` → `{ cbu, special, why }`. Sin función activa devuelve `getConfig('cbu')` sin leer al usuario. Con
@@ -1446,7 +1461,7 @@ En el código se conservan las marcas `#242` de la fuente.
   admin:<user>)`, `dniPrev*`, `dniOther*` + `dniOtherCount`, `dniSharedSeen`, `cbuMode, cbuModeBy, cbuModeAt`. Quien los necesite los
   pide con `+campo`. Índices parciales `dni_exists_1` / `cbuMode_exists_1` (`$exists:true`).
 - **Lo NUESTRO (`_dniCbuOwn`)**: documentos (`ownDocs` + CUIT de cuentas Finpro + `_dniCbuOwnAuto`: `toCUIT` de entrantes y `fromCUIT` de
-  salientes de los últimos 120 días, memoria 15 min, `maxTimeMS`), nombres de titulares y CBU/alias (el de todos, cuentas con API, la especial).
+  salientes de los últimos 120 días, memoria 15 min, `maxTimeMS`), nombres de titulares y CBU/alias (el de todos, cuentas con API, TODAS las especiales — pausadas incluidas, #244).
 - **Aprender el DNI** (todo termina en `_dniCbuApply`: `dniCbu.planApply` + escritura condicional + chequeo cruzado):
   - **Banco** — `_dniCbuLearnFromMovement(movementId, userId)`, un solo enganche: `hgcashAutoCarga`, justo después de marcar
     `auto_charged`. **Adaptación de este repo:** no hay `BankMovement.chargeSource`; el movimiento pasa por `_dniCbuLinkView(m)`, que le
@@ -1496,6 +1511,9 @@ En el código se conservan las marcas `#242` de la fuente.
 - Un documento de Finpro sin marca o sin clave inequívoca no se usa.
 - No poner `await` a `_dniCbuAfterComprobante` / `_dniCbuLearnFromMovement` en los flujos de carga.
 - No sumar el CBU especial a `Config['cbu']`, la rotación ni las cuentas de un banco: dejaría de ser "sin carga automática".
+- #244: un flujo NUEVO de carga manual que pueda recibir plata de una cuenta especial tiene que marcar la Transaction con
+  `_dniCbuDepositAcct` (si no, esa plata no cuenta para el tope y la rotación se queda corta). La marca solo sirve SIN
+  `metadata.movementId`. La clave de cuenta es la fila del panel: no reordenar las filas en el código.
 - `special_cbu` es un valor nuevo de `Comprobante.bankMatchStatus`: quien liste comprobantes "sin matchear" tiene que saber que existe.
 - El DNI no va en claro a logs, notas, webhooks, exports ni respuestas a la app. Nunca escribir `dni: null` (usar `$unset`).
 - Test: `node scripts/test-dni-cbu.js` (con control de mutación).

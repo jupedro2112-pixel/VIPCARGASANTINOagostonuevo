@@ -261,7 +261,9 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   el rescate `_firstJsonObject` exige `es_comprobante`; el camino apagado y `parseJsonLoose` no se tocan. Aprender el DNI va SIN
   `await` en los flujos de carga. Los campos `dni*` / `cbuMode*` son `select:false`: no mandarlos a la app, a publicistas ni a un log en claro (`maskDni`); las
   notas internas del chat no llevan el DNI (las ve `comunidad`). No renombrar `// ===== #242 CBU POR DNI` /
-  `// ===== fin #242 CBU POR DNI =====`. Detalle en `docs/ARCHITECTURE.md` §15. Test: `node scripts/test-dni-cbu.js`.
+  `// ===== fin #242 CBU POR DNI =====`. **#132 (réplica #244):** hasta 3 cuentas especiales con tope diario / mensual que rotan
+  (`dniCbu.pickAccount`, sin estado); lo cargado sale de las cargas MANUALES marcadas con `_dniCbuDepositAcct` (`metadata.dniCbuAcct`):
+  un flujo nuevo de carga manual tiene que marcarlas. Detalle en `docs/ARCHITECTURE.md` §15. Test: `node scripts/test-dni-cbu.js`.
 - **Multi-instancia (AWS EB):** los crons son `setInterval` en CADA instancia; su
   idempotencia depende de índices únicos (EncuestaFire.slotKey, InactividadFire.fireKey,
   HgcashCharge.chargeKey, DailyRouletteSpin userId+dateKey). No quitar esos índices.
