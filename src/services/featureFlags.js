@@ -3,6 +3,8 @@
 // general). Viven en Config['features'] = { datosIa, fraudRadar, notifCenter, autopilot, stories, legacyNotifs, sorteos, dniCbu }.
 // Cache de 30 s por proceso (en AWS EB cada instancia refresca sola; apagar algo tarda como mucho 30 s).
 // #130 (réplica del #242 de AUTOREEMBOLSOSjygactivo): `dniCbu` (🪪 CBU por DNI: CBU especial para un rango de DNI), APAGADA de fábrica.
+// #131 (réplica #245, owner): las de BANCO (`BANK_KEYS`: dniCbu) se prenden en 🏛️ Bancos — Configuración → "🔌 Funciones de banco",
+// no en COMANDOS (misma llave y misma ruta; solo cambia dónde se ve).
 //
 // `legacyNotifs` es el sistema de notificaciones automáticas ANTERIOR de esta página (estrategia programada
 // `ScheduledNotif`, reglas `NotificationRule` y motor de encuesta): el owner lo dejó apagado al replicar el
@@ -32,8 +34,11 @@ const LABELS = Object.freeze({
   stories: 'Historias (manuales con bono +X% y automáticas: 5 por día, partidos, slot de la semana)',
   legacyNotifs: 'Sistema de notificaciones automáticas ANTERIOR (estrategia programada + reglas + encuesta)',
   sorteos: 'Sorteos (mensual + Gran Sorteo: ranking por puntos, tickets numerados, sorteo verificable, SORTEO EXTRA en plata, aviso semanal y explicación en Soporte)',
-  dniCbu: 'CBU por DNI (tarjeta 🪪 en COMANDOS, solo admin general): a los clientes cuyo DNI cae en el rango que elijas (o a los que el equipo marque a mano) la app y el chat les muestran un CBU ESPECIAL, distinto del de todos. El DNI se toma solo: del CUIT/CUIL de quien transfiere (lo informa el banco) y del comprobante. Esa cuenta especial NO tiene carga automática: se acredita a mano, y el cajero ve un cartel "🏦 CBU ESPECIAL" en el chat. Además de esta llave hay que cargar el rango y la cuenta en la tarjeta. Apagado: todos ven el CBU de siempre y no se guarda ni se pide ningún dato nuevo'
+  dniCbu: 'CBU por DNI (tarjeta 🪪 en 🏛️ Bancos — Configuración, solo admin general): a los clientes cuyo DNI cae en el rango que elijas (o a los que el equipo marque a mano) la app y el chat les muestran un CBU ESPECIAL, distinto del de todos. El DNI se toma solo: del CUIT/CUIL de quien transfiere (lo informa el banco) y del comprobante. Esa cuenta especial NO tiene carga automática: se acredita a mano, y el cajero ve un cartel "🏦 CBU ESPECIAL" en el chat. Además de esta llave hay que cargar el rango y la cuenta en la tarjeta. Apagado: todos ven el CBU de siempre y no se guarda ni se pide ningún dato nuevo'
 });
+
+// #245: llaves que se prenden desde 🏛️ Bancos — Configuración (el panel las saca de la lista de COMANDOS).
+const BANK_KEYS = Object.freeze(['dniCbu']);
 
 let _cache = { at: 0, v: null };
 
@@ -75,4 +80,4 @@ async function set(patch, updatedBy) {
 
 function invalidate() { _cache = { at: 0, v: null }; }
 
-module.exports = { KEY, DEFAULTS, LABELS, getAll, isOn, set, invalidate };
+module.exports = { BANK_KEYS, KEY, DEFAULTS, LABELS, getAll, isOn, set, invalidate };

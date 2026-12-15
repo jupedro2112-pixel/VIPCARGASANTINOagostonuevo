@@ -672,7 +672,8 @@ El backfill de `usernameLower` corre en CADA arranque (idempotente) y setea
 - **`src/services/featureFlags.js`** — `Config['features']` = `{ datosIa, fraudRadar, notifCenter, autopilot,
   stories, legacyNotifs }`, **todo `false` por default**, cache 30 s por proceso. `isOn(name)`, `getAll()`,
   `set(patch, by)`. Rutas `GET/POST /api/admin/features` (POST solo admin general). Hooks `onFeaturesChanged(fn)`
-  en server.js (p. ej. limpiar lo que una función programó al apagarla). Panel: COMANDOS → "🧩 Funciones"; los
+  en server.js (p. ej. limpiar lo que una función programó al apagarla). Panel: COMANDOS → "🧩 Funciones" (salvo las de BANCO,
+  `featureFlags.BANK_KEYS` — hoy `dniCbu` —: esas en 🏛️ Bancos — Configuración → "🔌 Funciones de banco", #131); los
   `.nav-item[data-feature]` se esconden si el flag está OFF (`applyFeatureNav`). Regla: **toda función replicada de
   PICA ROJA consulta su flag** en sus rutas (responder 404 `FEATURE_OFF`/`{ok:false}` apagada) y al principio de cada cron.
 - `legacyNotifs` = el sistema automático anterior de esta página (reglas `NotificationRule`, encuesta, estrategia
@@ -1425,6 +1426,13 @@ pantalla; y siguen los de §14.9 (login que importa con clave fija, registro pú
 A los clientes cuyo DNI cae en un rango se les muestra un **CBU especial** (cuenta sin carga automática); al resto, el de siempre.
 En el código se conservan las marcas `#242` de la fuente.
 
+- **Dónde (#131, réplica #245; pedido del owner: "todo lo de BANCO / CBU se activa desde Bancos — Configuración"):** la llave y la
+  tarjeta 🪪 viven en 🏛️ Bancos — Configuración (bloque "🔌 Funciones de banco", `loadBankFeatures` / `saveBankFeatures`, debajo de
+  "💳 Datos de pago"; `loadBanksConfigSection` llama a `loadBankFeatures`, que después pide `loadDniCbuCard`), NO en COMANDOS. Misma
+  llave `Config['features']` y misma ruta `/api/admin/features` (el GET devuelve `bankKeys` = `featureFlags.BANK_KEYS` = `['dniCbu']`;
+  el bloque manda SOLO las llaves que el admin cambió respecto de lo dibujado y redibuja con la respuesta del POST, sin releer; el
+  server mezcla). COMANDOS → 🧩 Funciones las filtra con `bankKeys` (lista y "Prendidas") y ya no pide la tarjeta. Una llave NUEVA de
+  banco se suma a `BANK_KEYS`.
 - **Llaves:** `featureFlags.dniCbu` + `Config['dniCbu']` (`enabled, desde, hasta, cbu, alias, titular, banco, ownDocs`). `dniCbu.normalizeConfig`
   solo da `active:true` con todo completo y válido. `_dniCbuActive()` devuelve la config activa o `null`.
 - **Archivos:** `src/services/dniCbu.js` (reglas puras, idéntico a la fuente), bloque `// ===== #242 CBU POR DNI` de `server.js`, bloque

@@ -4613,7 +4613,7 @@ async function _onFeaturesChanged(info, by) {
 }
 app.get('/api/admin/features', authMiddleware, adminMiddleware, async (req, res) => {
   try {
-    res.json({ success: true, features: await featureFlags.getAll(), defaults: featureFlags.DEFAULTS, labels: featureFlags.LABELS, canEdit: req.user.role === 'admin' });
+    res.json({ success: true, features: await featureFlags.getAll(), defaults: featureFlags.DEFAULTS, labels: featureFlags.LABELS, bankKeys: featureFlags.BANK_KEYS, canEdit: req.user.role === 'admin' });
   } catch (e) { res.status(500).json({ error: 'Error del servidor' }); }
 });
 app.post('/api/admin/features', authMiddleware, adminMiddleware, async (req, res) => {
@@ -4667,7 +4667,7 @@ app.post('/api/admin/registration-mode', authMiddleware, adminMiddleware, async 
 // ============================================================
 // Pedido del dueño (2026-12-06): a los clientes cuyo DNI cae en un RANGO configurable (o que el staff marcó a mano) se les
 // muestra un CBU ESPECIAL, distinto del de todos y SIN carga automática; el resto ve exactamente lo de siempre.
-// DOS llaves, las dos APAGADAS de fábrica: `featureFlags.dniCbu` (COMANDOS → 🧩 Funciones nuevas) y `Config['dniCbu'].enabled`
+// DOS llaves, las dos APAGADAS de fábrica: `featureFlags.dniCbu` (🏛️ Bancos — Configuración → 🔌 Funciones de banco, #245) y `Config['dniCbu'].enabled`
 // (+ rango, CBU, titular y banco completos). Sin las dos ⇒ todo idéntico a antes: nadie ve otro CBU, no se escribe ningún
 // campo nuevo, el pedido a la IA de comprobantes es el mismo y las rutas de acá contestan 404 FEATURE_OFF.
 //
@@ -4681,7 +4681,7 @@ app.post('/api/admin/registration-mode', authMiddleware, adminMiddleware, async 
 // Privacidad: los campos de User son `select:false`; el DNI va enmascarado en logs y notas, nunca a la app ni a publicistas.
 const DNI_CBU_KEY = 'dniCbu';
 const DNI_CBU_ALERTS_KEY = 'dnicbualerts'; // Config guarda la clave en minúsculas
-const _dniCbuOff = (res) => res.status(404).json({ error: 'CBU por DNI está apagado (COMANDOS → 🧩 Funciones nuevas).', code: 'FEATURE_OFF' });
+const _dniCbuOff = (res) => res.status(404).json({ error: 'CBU por DNI está apagado (🏛️ Bancos — Configuración → 🔌 Funciones de banco).', code: 'FEATURE_OFF' });
 
 // Config ACTIVA (llave prendida + activada + completa) o null. Con la llave apagada no toca la base.
 async function _dniCbuActive() {

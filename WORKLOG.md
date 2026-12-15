@@ -4,7 +4,26 @@
 > commit por commit está en `git log --oneline`. Esto captura decisiones, umbrales de
 > negocio y pendientes que NO se ven leyendo el código.
 >
-> **Última actualización: 2026-12-06**
+> **Última actualización: 2026-12-15**
+
+## Sesión 2026-12-15
+
+### 131. 🔌 CBU por DNI se prende en 🏛️ Bancos — Configuración (no en COMANDOS) — réplica #245 de AUTOREEMBOLSOSjygactivo — admin-sw v66
+
+**Pedido del owner (2026-12-15):** "que lo del CBU POR DNI se active en BANCOS CONFIGURACION y no desde COMANDOS, quiero que todo lo
+que sea BANCO, CBU, etc. se active desde BANCOS CONFIGURACION así está todo separado correctamente." (réplica en todos los repos).
+- La tarjeta 🪪 CBU por DNI (la de UNA cuenta, #130 — sin las 3 cuentas del #244 de la fuente, que no se replica) se movió tal cual de
+  COMANDOS a 🏛️ Bancos — Configuración, debajo de "💳 Datos de pago". Arriba de ella, bloque nuevo **🔌 Funciones de banco — prender /
+  apagar** (solo admin general, oculto hasta que `loadBankFeatures()` lo muestra) con la llave `dniCbu`.
+- Misma llave (`Config['features']`) y misma ruta (`/api/admin/features`): solo cambia DÓNDE se ve. `featureFlags.BANK_KEYS = ['dniCbu']`;
+  el GET la devuelve como `bankKeys` y COMANDOS → 🧩 Funciones ya no la lista (ni en "Prendidas") ni pide la tarjeta 🪪. El bloque 🔌
+  manda SOLO las llaves que el admin cambió respecto de lo dibujado y redibuja con la respuesta del POST sin releer (corrección de la
+  auditoría de la fuente: con varias instancias una relectura podía volver con el valor viejo); recarga la tarjeta solo si cambió su llave.
+  El mensaje "CBU por DNI está apagado" y el texto de la llave apuntan a Bancos.
+- Adaptación: este repo no tiene PEPEPAY ⇒ `BANK_KEYS` / `_BANK_FEATURE_KEYS` = solo `dniCbu`.
+- Regla para adelante (CLAUDE.md): toda función NUEVA de banco / CBU se prende desde Bancos — Configuración (sumarla a `BANK_KEYS`).
+- Tests: `test-dni-cbu.js` 409 OK (3 nuevos del #245; el enganche "tarjeta con la llave" ahora mira `loadBankFeatures`). Del resto,
+  solo `test-sorteos-server.js` falla (B3 "pasada automática dentro de los 50 min"), igual que en el HEAD anterior: no es de este cambio.
 
 ## Sesión 2026-12-06
 

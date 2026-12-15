@@ -5560,17 +5560,18 @@ async function loadFeaturesCard() {
         if (!r.ok) { if (form) form.style.display = 'none'; if (header) header.style.display = 'none'; return; }
         const j = await r.json(); const f = j.features || {}; const labels = j.labels || {};
         applyFeatureNav(f);
-        loadDniCbuCard(); // #242: la tarjeta aparece / desaparece con la llave
         if (!j.canEdit) { if (form) form.style.display = 'none'; if (header) header.style.display = 'none'; return; }
         if (form) form.style.display = ''; if (header) header.style.display = '';
         const list = document.getElementById('featuresList');
-        if (list) list.innerHTML = Object.keys(j.defaults || f).map((k) => `
+        // #245 (owner): las funciones de BANCO (CBU por DNI) se prenden en 🏛️ Bancos — Configuración, no acá.
+        const bankKeys = Array.isArray(j.bankKeys) ? j.bankKeys : _BANK_FEATURE_KEYS;
+        if (list) list.innerHTML = Object.keys(j.defaults || f).filter((k) => !bankKeys.includes(k)).map((k) => `
             <label style="margin:0;display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px 10px;border:1px solid ${f[k] ? 'rgba(76,175,80,.45)' : 'rgba(255,255,255,.08)'};border-radius:10px;background:${f[k] ? 'rgba(76,175,80,.07)' : 'rgba(255,255,255,.02)'};">
                 <input type="checkbox" class="featureChk" data-key="${escapeHtml(k)}" ${f[k] ? 'checked' : ''} style="width:auto;margin-top:2px;">
                 <span style="font-size:12.5px;line-height:1.4;"><b>${f[k] ? '🟢 ON' : '⚪ OFF'}</b> · ${escapeHtml(labels[k] || k)}</span>
             </label>`).join('');
         const st = document.getElementById('featuresState');
-        const on = Object.keys(f).filter((k) => f[k]);
+        const on = Object.keys(f).filter((k) => f[k] && !bankKeys.includes(k)); // #245: las de banco se ven en 🏛️ Bancos
         if (st) st.textContent = on.length ? ('Prendidas: ' + on.join(', ')) : 'Todas apagadas.';
     } catch (_) { if (form) form.style.display = 'none'; if (header) header.style.display = 'none'; }
 }
@@ -5612,8 +5613,62 @@ async function saveRegistrationMode() {
 }
 window.saveFeatures = saveFeatures; window.saveRegistrationMode = saveRegistrationMode; window.applyFeatureNav = applyFeatureNav;
 
+// ====== #245 (owner) 🔌 Funciones de banco: CBU por DNI se prende en 🏛️ Bancos — Configuración ======
+// Misma llave (Config['features']) y misma ruta que COMANDOS; solo se manda la parte de los bancos (el server mezcla, no pisa las demás).
+const _BANK_FEATURE_KEYS = ['dniCbu'];
+// Lo último que se DIBUJÓ: al guardar se mandan solo las llaves que el admin cambió respecto de eso (auditoría #245: con varias
+// instancias, una relectura puede volver con el valor viejo de otra y, mandándolo todo, apagaría una llave recién prendida).
+let _bankFeaturesShown = {};
+function _renderBankFeatures(f, labels, keys) {
+    const list = document.getElementById('bankFeaturesList');
+    _bankFeaturesShown = {}; keys.forEach((k) => { _bankFeaturesShown[k] = f[k] === true; });
+    if (list) list.innerHTML = keys.map((k) => `
+            <label style="margin:0;display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px 10px;border:1px solid ${f[k] ? 'rgba(76,175,80,.45)' : 'rgba(255,255,255,.08)'};border-radius:10px;background:${f[k] ? 'rgba(76,175,80,.07)' : 'rgba(255,255,255,.02)'};">
+                <input type="checkbox" class="bankFeatureChk" data-key="${escapeHtml(k)}" ${f[k] ? 'checked' : ''} style="width:auto;margin-top:2px;">
+                <span style="font-size:12.5px;line-height:1.4;"><b>${f[k] ? '🟢 ON' : '⚪ OFF'}</b> · ${escapeHtml(labels[k] || k)}</span>
+            </label>`).join('');
+}
+let _bankFeaturesLabels = {}, _bankFeaturesKeys = _BANK_FEATURE_KEYS.slice();
+async function loadBankFeatures() {
+    const form = document.getElementById('bankFeaturesForm'), header = document.getElementById('bankFeaturesHeader');
+    const hide = () => { if (form) form.style.display = 'none'; if (header) header.style.display = 'none'; };
+    try {
+        const r = await authFetch('/api/admin/features');
+        if (!r.ok) { hide(); return; }
+        const j = await r.json(); const f = j.features || {};
+        _bankFeaturesLabels = j.labels || {};
+        applyFeatureNav(f);
+        _bankFeaturesKeys = (Array.isArray(j.bankKeys) ? j.bankKeys : _BANK_FEATURE_KEYS).filter((k) => Object.prototype.hasOwnProperty.call(j.defaults || f, k));
+        if (!j.canEdit || !_bankFeaturesKeys.length) hide();
+        else { if (form) form.style.display = ''; if (header) header.style.display = ''; _renderBankFeatures(f, _bankFeaturesLabels, _bankFeaturesKeys); }
+    } catch (_) { hide(); }
+    // La tarjeta aparece / desaparece según la llave (vuelve a preguntarle al server).
+    try { loadDniCbuCard(); } catch (_) {}
+}
+async function saveBankFeatures() {
+    const features = {};
+    document.querySelectorAll('#bankFeaturesList .bankFeatureChk').forEach((c) => {
+        const k = c.dataset.key;
+        if (_BANK_FEATURE_KEYS.includes(k) && !!c.checked !== (_bankFeaturesShown[k] === true)) features[k] = !!c.checked; // solo lo que CAMBIÓ
+    });
+    if (!Object.keys(features).length) { showToast('Sin cambios', 'success'); return; }
+    const btn = document.getElementById('bankFeaturesSaveBtn'); if (btn) btn.disabled = true;
+    try {
+        const r = await authFetch('/api/admin/features', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ features }) });
+        const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || 'No se pudo guardar', 'error'); return; }
+        const after = j.features || {}; const changed = Array.isArray(j.changed) ? j.changed : [];
+        showToast(changed.length ? ('Guardado: ' + changed.map((k) => (k === 'dniCbu' ? 'CBU por DNI' : k) + ' ' + (after[k] ? 'prendido' : 'apagado')).join(', ')) : 'Sin cambios', 'success');
+        // Se dibuja con lo que devolvió el POST (la verdad recién escrita), sin releer (otra instancia puede tener memoria vieja).
+        if (j.features) { applyFeatureNav(after); _renderBankFeatures(after, _bankFeaturesLabels, _bankFeaturesKeys); }
+        // Solo se recarga la tarjeta cuya llave cambió.
+        if (changed.includes('dniCbu')) { try { loadDniCbuCard(); } catch (_) {} }
+    } catch (_) { showToast('Error de conexión', 'error'); }
+    finally { if (btn) btn.disabled = false; }
+}
+window.loadBankFeatures = loadBankFeatures; window.saveBankFeatures = saveBankFeatures;
+
 // ====== #242 CBU por DNI (server: bloque `#242 CBU POR DNI` + src/services/dniCbu.js). Solo con la función prendida. ======
-// Tarjeta en COMANDOS (admin general) + cartel "🏦 CBU ESPECIAL" en el chat y distintivo en Usuarios (admin, cargas, retiros).
+// Tarjeta en 🏛️ Bancos — Configuración (admin general; #245, antes en COMANDOS) + cartel "🏦 CBU ESPECIAL" en el chat y distintivo en Usuarios (admin, cargas, retiros).
 // Nada del cliente va dentro de un onclick: los botones llevan data-* y el DNI se pinta con escapeHtml.
 function _dniCbuUi() { try { return !!(_featuresCache && _featuresCache.dniCbu === true); } catch (_) { return false; } }
 function _dniCbuCanView() { return ['admin', 'depositor', 'withdrawer'].includes(currentAdmin && currentAdmin.role); }
@@ -6960,6 +7015,7 @@ async function loadBanksConfigSection() {
     loadFinproCard();  // #202 Finpro (modo + cuentas)
     loadBankRotation(); // #207 rotación automática
     loadBankInUse();    // #208 barra única (en este repo vive arriba de esta sección: no hay sección 🏦 Banco)
+    loadBankFeatures(); // #245 🔌 llave de CBU por DNI (y después su tarjeta: se esconde con la llave apagada)
 }
 async function loadCBUConfigOnly() {
     try {
