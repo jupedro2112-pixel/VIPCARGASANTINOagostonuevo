@@ -67,7 +67,11 @@ async function isOn(name) {
 
 // `patch` = { flag: boolean, ... }; devuelve { before, after, changed:[flag...] }.
 async function set(patch, updatedBy) {
-  const before = { ...(await getAll()) };
+  // Lectura ESTRICTA y SIN memoria (réplica del #225b de AUTOREEMBOLSOSjygactivo, auditoría 2026-12-15): con la memoria de 30 s
+  // de otra instancia, guardar una llave reescribía las demás con su valor viejo; y con la base caída, `getAll()` daba los valores
+  // de fábrica y se grababan TODOS. Ahora: se lee la base directo y, si no contesta, TIRA (la ruta responde error y no se guarda nada).
+  invalidate();
+  const before = _normalize(await Config.get(KEY, null));
   const after = { ...before };
   const changed = [];
   for (const k of Object.keys(DEFAULTS)) {

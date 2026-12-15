@@ -10,6 +10,12 @@
 
 ### 131. 🔌 CBU por DNI se prende en 🏛️ Bancos — Configuración (no en COMANDOS) — réplica #245 de AUTOREEMBOLSOSjygactivo — admin-sw v66
 
+> **Auditoría 2026-12-15 (réplica del #225b de AUTOREEMBOLSOSjygactivo):** `featureFlags.set` leía las llaves de la memoria de 30 s
+> (`getAll()`) y grababa el objeto completo: guardar una llave podía devolver a su valor viejo otra cambiada hace segundos en otra
+> instancia, y con la base caída se grababan los valores de fábrica en TODAS. Ahora lee la base directo (`invalidate()` +
+> `Config.get`) y, si no contesta, tira: la ruta responde error y no se guarda nada.
+
+
 **Pedido del owner (2026-12-15):** "que lo del CBU POR DNI se active en BANCOS CONFIGURACION y no desde COMANDOS, quiero que todo lo
 que sea BANCO, CBU, etc. se active desde BANCOS CONFIGURACION así está todo separado correctamente." (réplica en todos los repos).
 - La tarjeta 🪪 CBU por DNI (la de UNA cuenta, #130 — sin las 3 cuentas del #244 de la fuente, que no se replica) se movió tal cual de
