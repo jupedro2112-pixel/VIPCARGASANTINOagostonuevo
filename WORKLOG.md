@@ -8,6 +8,20 @@
 
 ## Sesión 2026-12-16
 
+### 136. 🔐 Login — nadie entra a una cuenta de la JUGAYGANA vieja con la clave fija "asd123"
+
+**Hallazgo (auditoría del #279c, 2026-12-16; el owner pidió arreglarlo).**
+- **Importación desde JUGAYGANA (`/api/auth/login`):** antes, un username que existía en la JUGAYGANA vieja y no en la base se
+  creaba con la clave FIJA `asd123` y el login la aceptaba (atajo `bcrypt.compare('asd123')`): alcanzaba con saber un username para
+  quedarse con la cuenta y el saldo. Ahora (réplica del fix de AUTOREEMBOLSOSjygactivo 2026-08-13): sin contraseña no se importa;
+  la clave se valida con `jugayganaService.loginAsUser` ANTES de crear nada y se guarda la REAL; plataforma caída ⇒ 503
+  (`transient`, sumado a `loginAsUser` igual que en AUTOREEMBOLSOS). Se borró el atajo `asd123`.
+- **Cuentas importadas ANTES con `asd123`:** el hash guardado sigue siendo el de `asd123`, así que esa clave les abría la cuenta a
+  cualquiera. Mientras no la hayan cambiado (`passwordChangedAt` vacío, `source:'jugaygana'`, rol user, no mudadas), entrar con
+  `asd123` exige que JUGAYGANA la confirme como su clave real (`loginAsUser`; rechazo ⇒ 401, sin respuesta ⇒ 503). Un usuario ya
+  mudado a jugaygana.io no tiene cuenta usable en la vieja: queda como estaba (límite conocido).
+Test: `node scripts/test-login-no-default.js` (7 OK).
+
 ### 135. 🔒 Registro público — nunca VINCULAR un jugador que ya existe en JUGAYGANA (toma de cuentas) — réplica #279c de BUFFALOGIROX
 
 **Agujero:** `jugaygana.syncUserToPlatform` contesta `{ success:true, alreadyExists:true }` cuando el nombre ya existe en la

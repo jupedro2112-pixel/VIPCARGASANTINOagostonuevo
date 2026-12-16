@@ -5863,18 +5863,39 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     // Si no existe localmente, verificar en JUGAYGANA (solo para login por username)
     if (!user && username) {
       logger.debug(`User ${username} not found locally, checking JUGAYGANA...`);
-      
+
+      // #136 (réplica del fix de AUTOREEMBOLSOSjygactivo): sin contraseña no se importa nada.
+      if (!password) {
+        return res.status(401).json({ error: 'Credenciales inválidas' });
+      }
+
       const jgUser = await jugaygana.getUserInfoByName(username);
-      
+
       if (jgUser) {
-        logger.debug(`User found in JUGAYGANA, creating locally...`);
-        
+        // #136: la contraseña se valida CONTRA JUGAYGANA antes de importar nada. Antes se creaba el usuario con la
+        // contraseña FIJA 'asd123' y se la aceptaba: alcanzaba con saber un username para quedarse con la cuenta (y el saldo).
+        const jgLogin = await jugayganaService.loginAsUser(username, password);
+        if (!jgLogin.success) {
+          if (jgLogin.transient) {
+            logger.warn(`[Login] No se pudo validar ${username} contra JUGAYGANA: ${jgLogin.error}`);
+            return res.status(503).json({
+              error: 'La plataforma no está respondiendo en este momento. Probá de nuevo en 1-2 minutos.',
+              code: 'PLATFORM_UNAVAILABLE'
+            });
+          }
+          logger.debug(`[Login] JUGAYGANA rechazó la contraseña de ${username}`);
+          return res.status(401).json({ error: 'Credenciales inválidas' });
+        }
+
+        logger.info(`[Login] ${username} validado contra JUGAYGANA — importando localmente`);
+
         const userId = uuidv4();
-        
+
         user = await User.create({
           id: userId,
           username: jgUser.username,
-          password: 'asd123',
+          // Su contraseña REAL de JUGAYGANA (el pre-save del modelo la hashea).
+          password: password,
           email: jgUser.email || null,
           phone: jgUser.phone || null,
           role: 'user',
@@ -5986,26 +6007,32 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
         logger.error(`Error comparing password for ${loginIdentifier}: ${bcryptError.message}`);
       }
 
-      // Fallback SOLO para usuarios auto-importados desde JUGAYGANA que aún no cambiaron
-      // su contraseña real (la inicial real es "asd123"). Para evitar backdoor:
-      //  - Sólo aplica si source === 'jugaygana' Y nunca cambió contraseña.
-      //  - Sólo aplica para role=user (admins nunca tienen contraparte en JUGAYGANA).
-      //  - Valida que el hash almacenado realmente corresponda a "asd123";
-      //    si la DB guarda otro hash, NO se acepta "asd123" como atajo.
-      if (!isValidPassword && password === 'asd123' && !userObj.passwordChangedAt && userObj.source === 'jugaygana' && !isAdminRole(userObj.role)) {
-        try {
-          isValidPassword = await bcrypt.compare('asd123', userObj.password);
-        } catch (bcryptError) {
-          logger.error(`Error verifying JUGAYGANA default password: ${bcryptError.message}`);
-        }
-      }
+      // #136: ELIMINADO el atajo que aceptaba la contraseña FIJA "asd123" para los importados de JUGAYGANA
+      // (réplica de AUTOREEMBOLSOSjygactivo 2026-08-13). La importación ahora guarda la contraseña REAL.
     }
     
+    // #136 CUENTAS IMPORTADAS CON "asd123": las que el login viejo creó con la clave fija siguen teniendo ese hash, así
+    // que "asd123" les abre la cuenta a cualquiera. Mientras no la hayan cambiado, entrar con "asd123" exige que JUGAYGANA la
+    // confirme como su clave real. (Un usuario ya mudado a jugaygana.io no tiene cuenta usable en la vieja: se deja como está.)
+    if (isValidPassword && password === 'asd123' && userObj.source === 'jugaygana' && !userObj.passwordChangedAt
+        && !isAdminRole(userObj.role) && userObj.platform !== 'partner' && userObj.loginWithoutPassword !== true) {
+      let _jgChk = null;
+      try { _jgChk = await jugayganaService.loginAsUser(userObj.username, password); } catch (e) { _jgChk = { success: false, transient: true, error: e.message }; }
+      if (!_jgChk || !_jgChk.success) {
+        if (_jgChk && _jgChk.transient) {
+          logger.warn(`[Login] ${userObj.username} entra con "asd123": no se pudo confirmar con JUGAYGANA (${_jgChk.error})`);
+          return res.status(503).json({ error: 'La plataforma no está respondiendo en este momento. Probá de nuevo en 1-2 minutos.', code: 'PLATFORM_UNAVAILABLE' });
+        }
+        logger.warn(`[Login] ${userObj.username}: "asd123" rechazada por JUGAYGANA (cuenta importada con la clave fija)`);
+        return res.status(401).json({ error: 'Credenciales inválidas' });
+      }
+    }
+
     if (!isValidPassword) {
       logger.debug(`Wrong password for ${loginIdentifier}`);
       return res.status(401).json({ error: 'Credenciales inválidas' });
     }
-    
+
     logger.info(`Login successful for ${loginIdentifier}`);
     
     // Actualizar lastLogin usando el modelo de Mongoose
