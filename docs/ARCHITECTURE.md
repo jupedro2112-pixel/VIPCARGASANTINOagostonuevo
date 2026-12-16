@@ -216,6 +216,11 @@ NUNCA asumir respuesta inmediata; reusar estos clientes.
   phoneVerificationPending=true → no puede retirar hasta verificar). Crea en JUGAYGANA
   PRIMERO; guarda atribución, fbc/fbp, registrationIp. Crea ChatStatus solo el flujo
   público (los usuarios creados por admin/publisher NO — evita chats vacíos).
+  - **Alta pública = nunca vincular (#135, réplica #279c de BUFFALOGIROX):** si `syncUserToPlatform` contesta
+    `alreadyExists` (el nombre ya existe en la JUGAYGANA vieja), `register` y `register-quick` responden 400
+    `USERNAME_TAKEN` "Ese nombre de usuario ya está en uso. Elegí otro." ANTES de crear User/ChatStatus/ReferralEvent: el
+    alta no prueba la clave de ese jugador (vincular = quedarse con su cuenta y su saldo). En jugaygana.io ya era así (#129c).
+    Las altas del personal (`/api/users`, `/api/admin/users`, publicista) siguen vinculando.
   - `syncUserToPlatform` usa el lookup TRI-ESTADO y devuelve
     `{success, alreadyExists?, jugayganaUserId, jugayganaUsername}` o
     `{success:false, error:<STRING>, code, transient}`. `code` ∈ `LOOKUP_UNAVAILABLE` ·

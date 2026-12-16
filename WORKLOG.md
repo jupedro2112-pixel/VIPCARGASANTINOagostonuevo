@@ -4,9 +4,22 @@
 > commit por commit está en `git log --oneline`. Esto captura decisiones, umbrales de
 > negocio y pendientes que NO se ven leyendo el código.
 >
-> **Última actualización: 2026-12-15**
+> **Última actualización: 2026-12-16**
 
 ## Sesión 2026-12-16
+
+### 135. 🔒 Registro público — nunca VINCULAR un jugador que ya existe en JUGAYGANA (toma de cuentas) — réplica #279c de BUFFALOGIROX
+
+**Agujero:** `jugaygana.syncUserToPlatform` contesta `{ success:true, alreadyExists:true }` cuando el nombre ya existe en la
+JUGAYGANA vieja, y `/api/auth/register` y `/api/auth/register-quick` (abierta acá: pide un `campaignCode` activo, sin SMS) creaban
+igual la cuenta local "vinculada" con la clave de QUIEN SE REGISTRABA, sin probar la del jugador: cualquiera se quedaba con la
+cuenta y el saldo de un jugador que todavía no usó la app. **Arreglo:** en las dos rutas, `alreadyExists` ⇒ 400 `USERNAME_TAKEN`
+"Ese nombre de usuario ya está en uso. Elegí otro." antes de crear User / ChatStatus / ReferralEvent. La rama jugaygana.io ya
+rechazaba (#129c). No hay `/api/landing/signup` en este repo. **Sin cambios:** altas del personal (`/api/users`,
+`/api/admin/users`, `/api/admin/publisher-admin/create-user`), `/api/users/:id/sync-jugaygana` (admin), login, `platform.js`.
+**⚠️ Pendiente para el owner (no tocado, la tarea excluía el login):** `/api/auth/login` crea localmente a un jugador de JUGAYGANA
+que no está en la base con clave local `asd123`, SIN validar su clave de la plataforma: quien entre con ese nombre y `asd123`
+queda adentro — el mismo tipo de toma de cuentas por otro camino. Test: `node scripts/test-signup-no-link.js` (20 OK).
 
 ### 134. 🤖 Cronograma — el PILOTO AUTOMÁTICO dejaba en "Error" todas sus campañas con bono
 

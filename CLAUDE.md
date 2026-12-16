@@ -157,6 +157,9 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
 - **Fueguito con reference estable (#129d):** el premio en plata viaja con `vip-fire-<FireStreak.pendingCashRewardId>` (id guardado
   ANTES de llamar a la plataforma). `ambiguous` ⇒ `cashRewardHolds` + `_alertMoneyAmbiguous`, nunca de vuelta a "pendiente"; el
   reintento usa la MISMA reference. Un premio en plata nuevo sigue ese patrón. El bono manual (`/api/admin/bonus`) quedó como estaba.
+- **Alta pública = nunca vincular (#135, réplica #279c de BUFFALOGIROX):** `/api/auth/register` y `/api/auth/register-quick` rechazan
+  (400 `USERNAME_TAKEN`) un `alreadyExists` de la JUGAYGANA vieja ANTES de crear nada local; toda alta pública nueva hace lo mismo
+  (las del personal pueden vincular). Test: `node scripts/test-signup-no-link.js`.
 - **Altas en jugaygana.io nunca vinculan (#129c):** toda ruta que cree usuarios para clientes con `_newUsersOnPartner()` prendido usa
   la rama `_regOnPartner` de `/api/auth/register` (hoy también `/api/auth/register-quick`) y rechaza con 400 si
   `girox.createPlatformUser` no tuvo éxito (`USERNAME_TAKEN` si ya existe): jamás crear la cuenta local "vinculada" a un nombre que

@@ -5420,7 +5420,16 @@ app.post('/api/auth/register', authLimiter, registerIpLimiter, async (req, res) 
         });
       }
 
-      logger.info(`User created/linked in JUGAYGANA: ${username}`);
+      // #135 (réplica #279c de BUFFALOGIROX): alta pública ⇒ nunca vincular un jugador que ya existe en la JUGAYGANA vieja.
+      // syncUserToPlatform devuelve { success:true, alreadyExists:true } cuando el nombre ya existe allá: el registro no prueba la
+      // clave de ese jugador, así que vincularlo era quedarse con su cuenta y su saldo (cualquiera con un SMS propio). Se rechaza
+      // ANTES de crear el User / ChatStatus / ReferralEvent locales. Ese jugador lo vincula un cajero desde el panel.
+      if (jgResult.alreadyExists) {
+        logger.warn(`[Register] ${username} ya existe en JUGAYGANA y no está en la base: registro rechazado (no se vincula sin su clave)`);
+        return res.status(400).json({ error: 'Ese nombre de usuario ya está en uso. Elegí otro.', code: 'USERNAME_TAKEN' });
+      }
+
+      logger.info(`User created in JUGAYGANA: ${username}`);
     } catch (jgError) {
       logger.error(`Error creating user in JUGAYGANA: ${jgError.message}`);
       return res.status(400).json({ error: 'Error al crear usuario en la plataforma. Intenta con otro nombre de usuario.' });
@@ -5668,6 +5677,12 @@ app.post('/api/auth/register-quick', authLimiter, registerIpLimiter, async (req,
           error: 'Ese nombre de usuario ya está en uso. Si ya tenés una cuenta, iniciá sesión.',
           code: 'USERNAME_TAKEN'
         });
+      }
+      // #135 (réplica #279c de BUFFALOGIROX): alta pública ⇒ nunca vincular un jugador que ya existe en la JUGAYGANA vieja
+      // (ver /api/auth/register). Antes de crear nada local.
+      if (jgResult.alreadyExists) {
+        logger.warn(`[register-quick] ${username} ya existe en JUGAYGANA y no está en la base: registro rechazado (no se vincula sin su clave)`);
+        return res.status(400).json({ error: 'Ese nombre de usuario ya está en uso. Elegí otro.', code: 'USERNAME_TAKEN' });
       }
     } catch (jgError) {
       logger.error(`[register-quick] Error JUGAYGANA: ${jgError.message}`);
