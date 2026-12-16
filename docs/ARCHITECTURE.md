@@ -1444,7 +1444,7 @@ En el código se conservan las marcas `#242` de la fuente.
 - **Dónde (#131, réplica #245; pedido del owner: "todo lo de BANCO / CBU se activa desde Bancos — Configuración"):** la llave y la
   tarjeta 🪪 viven en 🏛️ Bancos — Configuración (bloque "🔌 Funciones de banco", `loadBankFeatures` / `saveBankFeatures`, debajo de
   "💳 Datos de pago"; `loadBanksConfigSection` llama a `loadBankFeatures`, que después pide `loadDniCbuCard`), NO en COMANDOS. Misma
-  llave `Config['features']` y misma ruta `/api/admin/features` (el GET devuelve `bankKeys` = `featureFlags.BANK_KEYS` = `['dniCbu']`;
+  llave `Config['features']` y misma ruta `/api/admin/features` (el GET devuelve `bankKeys` = `featureFlags.BANK_KEYS` = `['dniCbu', 'sharedLedger']`;
   el bloque manda SOLO las llaves que el admin cambió respecto de lo dibujado y redibuja con la respuesta del POST, sin releer; el
   server mezcla). COMANDOS → 🧩 Funciones las filtra con `bankKeys` (lista y "Prendidas") y ya no pide la tarjeta. Una llave NUEVA de
   banco se suma a `BANK_KEYS`.
@@ -1532,3 +1532,26 @@ En el código se conservan las marcas `#242` de la fuente.
 - `special_cbu` es un valor nuevo de `Comprobante.bankMatchStatus`: quien liste comprobantes "sin matchear" tiene que saber que existe.
 - El DNI no va en claro a logs, notas, webhooks, exports ni respuestas a la app. Nunca escribir `dni: null` (usar `$unset`).
 - Test: `node scripts/test-dni-cbu.js` (con control de mutación).
+
+## 16. Registro compartido entre apps (#137, réplica del #251 de AUTOREEMBOLSOSjygactivo) — APAGADO de fábrica
+
+`src/services/sharedLedger.js` (acceso a la base común; ninguna función tira, contesta `{unavailable}`; **copia byte a byte del origen: es
+el protocolo entre apps, no tocarlo acá solo**) + bloque `// ===== #251 REGISTRO COMPARTIDO` … `fin` de `server.js`. Segunda conexión de
+mongoose, perezosa, `BANK_SHARED_URI`. Llave `sharedLedger` + `Config['sharedLedger'].mode` (`warn` | `block`).
+
+- **Colecciones:** `transfers` (`_id` = clave; `app`, `state` `claimed` → `charged`, `token`; TTL 180 d), `receipts`, `unlinked` (cargas a
+  mano sin transferencia, 3 d), `people` (hash de titular → apps), `apps` (latido), `events`. Titulares, CUIT y CBU van como sha256.
+- **Claves:** `c:<COELSA>` y `m:<banco>:<movementId>` (hgcash: id del aviso; Finpro: `fp:…`). Se reclaman todas o ninguna.
+- **Reclamo:** `_sharedClaim` justo antes de `plat.depositToUser`, en `hgcashAutoCarga` y en `POST /api/admin/deposit`. `_sharedRelease` solo
+  si la carga seguro no salió: falló antes, `platformNotSent` o rechazo limpio (no si trae `notConfirmed`, marca de
+  `jugaygana.depositToUser` para HTML / corte / respuesta vacía). Lo dudoso queda tomado y la otra app lo manda a revisión.
+- **Frenada (automática):** ya cargada en otra app ⇒ `duplicate` + `sharedTakenBy`; tomada sin terminar o base caída ⇒ `needs_review`; se
+  suelta el `HgcashCharge`. Acá no hay bandeja con asignación: se resuelve con una carga a mano a ese cliente por el mismo monto.
+- **Manual:** `_hgManualCandidate` (la búsqueda de `hgcashConsumeOnManualDeposit`, en solo lectura) dice qué transferencia reclamar; si la
+  tiene otra app, 409 `SHARED_TAKEN` y el cajero puede confirmar (`sharedForce`): carga y esa transferencia NO se consume. Sin transferencia
+  y en `block` se miran los comprobantes del cliente (COELSA, o titular + monto en 24 h). Base caída ⇒ carga con nota.
+- **`_sharedSyncTick` (1 min):** anota lo cargado acá en los últimos 3 días (`BankMovement.sharedSync`: `ok` | `conflict` = POSIBLE CARGA DOBLE),
+  marca lo pendiente que cargó otra app (`sharedTakenBy`; en `block` pasa a `duplicate`, salvo una carga propia en duda) y lee el historial de
+  titulares (`Config['sharedledgerpeople']`, se reinicia al prender la llave).
+- **Modo si falla la base local:** vale el último conocido (`featureFlags.readFailed()` distingue "apagado" de "no se pudo leer").
+- **Panel:** tarjeta 🔗 en 🏛️ Bancos — Configuración; en Movimientos hgcash, "ya cargada en …" y "🔓 Soltar" (más de 30 min, nunca algo cargado).

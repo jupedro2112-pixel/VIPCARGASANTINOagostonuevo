@@ -1142,6 +1142,8 @@ async function depositToUser(username, amount, description = '', jugayganaUserId
     }
   }
 
+  // #251 (#137): `notConfirmed` = el pedido de carga SALIÓ y la respuesta no fue ni éxito ni un rechazo explícito. No cambia ningún flujo de
+  // cargas: solo lo mira el registro compartido, para no soltar una transferencia que pudo haber entrado.
   try {
     const amountCents = Math.round(parseFloat(amount) * 100);
 
@@ -1162,7 +1164,7 @@ async function depositToUser(username, amount, description = '', jugayganaUserId
 
     let data = parsePossiblyWrappedJson(resp.data);
     if (isHtmlBlocked(data)) {
-      return { success: false, error: 'JUGAYGANA temporalmente no disponible (HTML/Cloudflare). Reintentá en 1-2 min.' };
+      return { success: false, notConfirmed: true, error: 'JUGAYGANA temporalmente no disponible (HTML/Cloudflare). Reintentá en 1-2 min.' };
     }
 
     // Detectar sesión inválida y reintentar una vez
@@ -1186,7 +1188,7 @@ async function depositToUser(username, amount, description = '', jugayganaUserId
       if (SESSION_COOKIE) retryHeaders.Cookie = SESSION_COOKIE;
       const retryResp = await client.post('', retryBody, { headers: retryHeaders });
       data = parsePossiblyWrappedJson(retryResp.data);
-      if (isHtmlBlocked(data)) return { success: false, error: 'JUGAYGANA temporalmente no disponible (HTML/Cloudflare). Reintentá en 1-2 min.' };
+      if (isHtmlBlocked(data)) return { success: false, notConfirmed: true, error: 'JUGAYGANA temporalmente no disponible (HTML/Cloudflare). Reintentá en 1-2 min.' };
     }
 
     console.log("📩 Resultado DepositMoney:", JSON.stringify(data));
@@ -1195,11 +1197,11 @@ async function depositToUser(username, amount, description = '', jugayganaUserId
       return { success: true, data };
     } else {
       console.error(`❌ depositToUser(${username}, $${amount}): API respondió sin success. data=${JSON.stringify(data)}`);
-      return { success: false, error: (data && (data.error || data.message)) || 'API Error' };
+      return Object.assign({ success: false, error: (data && (data.error || data.message)) || 'API Error' }, (data && (data.error || data.message)) ? {} : { notConfirmed: true });
     }
   } catch (err) {
     console.error(`❌ depositToUser(${username}, $${amount}) excepción: ${err.message} (code=${err.code || 'n/a'})`);
-    return { success: false, error: err.message };
+    return { success: false, notConfirmed: true, error: err.message };
   }
 }
 

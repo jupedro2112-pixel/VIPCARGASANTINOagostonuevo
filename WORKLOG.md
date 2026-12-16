@@ -8,6 +8,28 @@
 
 ## Sesión 2026-12-16
 
+### 137. 🔗 Registro compartido de transferencias entre apps (réplica del #251 / #251b / #251c de AUTOREEMBOLSOSjygactivo) — APAGADO de fábrica
+
+Las apps del owner comparten banco y ninguna sabía si otra ya había cargado la misma transferencia. Ahora todas anotan en una base de
+Mongo chica y aparte (`BANK_SHARED_URI`, en los secrets) qué transferencia están cargando o ya cargaron. Llave `sharedLedger` en 🏛️ Bancos
+— Configuración; modo `warn` (de fábrica: avisa y carga igual) o `block` (frena). Apagada, las cargas son las de siempre.
+- **Protocolo igual al del origen:** `src/services/sharedLedger.js` es copia byte a byte; claves `c:<COELSA>` / `m:<banco>:<movementId>` y
+  hash del titular con los mismos valores (el test los tiene fijos).
+- **Reclama:** la carga automática (hgcash, Finpro y sus reintentos, todas por `hgcashAutoCarga`) y la carga manual. Suelta solo si seguro no salió.
+- **Distinto del origen (esta app no tiene asignación desde la bandeja ni se elige la transferencia en la carga manual):**
+  - Lo frenado queda en revisión y se resuelve con una **carga a mano** a ese cliente por el mismo monto (o "🔓 Soltar" antes).
+  - La manual busca la transferencia con el criterio de siempre (`_hgManualCandidate`, solo lectura), la reclama antes de la plataforma y
+    consume ESA; forzada, no la consume. El cajero siempre puede confirmar que es otra transferencia.
+  - La JUGAYGANA vieja acá contesta "fallo" también cuando no se sabe: `jugaygana.depositToUser` marca esos casos con `notConfirmed`
+    (marca inerte) y el reclamo NO se suelta.
+  - `featureFlags.isOn` contesta "apagado" si la base falla: `readFailed()` (nuevo) deja que el registro conserve el último modo conocido.
+  - Los avisos por Telegram no salen (esta app no tiene): quedan en el chat y en la tarjeta 🔗.
+- **No se replicó** la carga sin comprobante (#252) ni el #253: el reintento tras una excepción en `hgcashAutoCarga` sigue como estaba.
+- **Límites:** transferencias sin vincular al cliente y sin comprobante legible, cargas por una suma de varias transferencias, modo sombra
+  (`shadow_matched` no se consume al cargar a mano: ya era así) y Finpro sin COELSA con distinto id en cada app.
+- **Para prenderlo:** `BANK_SHARED_URI` en los secrets y `PUBLIC_BASE_URL` (o `BANK_SHARED_APP`) propio; modo aviso primero, con todas las apps
+  conectadas; después frenar. Test: `node scripts/test-shared-ledger.js` (64). Panel v68.
+
 ### 136. 🔐 Login — nadie entra a una cuenta de la JUGAYGANA vieja con la clave fija "asd123"
 
 **Hallazgo (auditoría del #279c, 2026-12-16; el owner pidió arreglarlo).**

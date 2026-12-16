@@ -77,6 +77,8 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   referencia de la Partner API (no lo importa nadie).
 - `src/services/dniCbu.js` + bloque `#242 CBU POR DNI` de `server.js` — 🪪 CBU por DNI (#130, réplica del #242 de AUTOREEMBOLSOSjygactivo;
   llave `dniCbu`, APAGADA de fábrica). Detalle en `docs/ARCHITECTURE.md` §15.
+- `src/services/sharedLedger.js` + bloque `#251 REGISTRO COMPARTIDO` de `server.js` — 🔗 registro compartido de transferencias entre apps
+  (#137, réplica del #251; llave `sharedLedger`, APAGADA de fábrica). Detalle en `docs/ARCHITECTURE.md` §16.
 - `src/models/` — schemas Mongoose canónicos (fuente de verdad).
 - `src/services/` — lógica (referidos, notificaciones, otp, metaCapi, fbAds, hgcash,
   comprobantes IA, analítica publicistas…).
@@ -253,6 +255,13 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   INTENTO (`blocked.platform`) y el panel avisa dónde verificar (`holdUsers`). Marca aparte `_sorteoEnteredGet(ref)`
   (`Config['srtentered_<ref>']` + memoria) cuando la plataforma confirmó y el acta no dejó anotar: **todo camino nuevo que libere o
   reintente un premio la consulta primero**. Test: `node scripts/test-sorteos-platform.js` (además de los tres de siempre).
+- **Registro compartido entre apps (#137, réplica del #251 de AUTOREEMBOLSOSjygactivo; APAGADO de fábrica, llave `sharedLedger` +
+  `Config['sharedLedger'].mode` `warn`|`block`):** todo camino NUEVO que acredite una transferencia del banco llama a `_sharedClaim` justo antes
+  de `plat.depositToUser` y suelta (`_sharedRelease`) SOLO si la carga seguro no salió (un fallo con `notConfirmed` no cuenta). Decide solo ENTRE
+  apps: no reemplaza a `claiming` ni a `HgcashCharge`. `src/services/sharedLedger.js` es el protocolo común (copia byte a byte del origen) y
+  `_normName` / `_bankFromKey` / el formato de `movementId` también: cambiarlos acá solo rompe el reconocimiento entre apps. `BANK_SHARED_URI` va
+  en los secrets, nunca en el repo, el panel ni un log; cada app con nombre distinto. No renombrar `// ===== #251 REGISTRO COMPARTIDO` / su
+  `fin`. Detalle en `docs/ARCHITECTURE.md` §16. Test: `node scripts/test-shared-ledger.js`.
 - **CBU por DNI (#130, réplica del #242 de la fuente; APAGADO de fábrica, llave `dniCbu` + `Config['dniCbu']`):** todo lugar NUEVO que
   le muestre o le valide el CBU a un cliente pasa por la función central `_cbuForUser(userId)` (nunca `getConfig('cbu')` directo). El
   especial vive solo en `Config['dniCbu']`: no sumarlo a `Config['cbu']`, a la rotación ni a las cuentas de un banco (es una cuenta SIN
@@ -281,8 +290,8 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   HTML nuevo + JS viejo cacheado). Detalle completo en `docs/ARCHITECTURE.md` §7.
 
 - **Interruptores de funciones (#115, réplica de PICA ROJA vía CARGASGIROX):** `src/services/featureFlags.js`
-  → `Config['features']` `{datosIa, fraudRadar, notifCenter, autopilot, stories, legacyNotifs, sorteos, dniCbu}`, **todo OFF por
-  default**, se prende desde COMANDOS → "🧩 Funciones" (las de banco, `featureFlags.BANK_KEYS` = `dniCbu`, desde 🏛️ Bancos —
+  → `Config['features']` `{datosIa, fraudRadar, notifCenter, autopilot, stories, legacyNotifs, sorteos, dniCbu, sharedLedger}`, **todo OFF por
+  default**, se prende desde COMANDOS → "🧩 Funciones" (las de banco, `featureFlags.BANK_KEYS` = `dniCbu`, `sharedLedger`, desde 🏛️ Bancos —
   Configuración → "🔌 Funciones de banco", #131). Toda ruta/cron de esas funciones consulta
   `featureFlags.isOn()` (404 `FEATURE_OFF` / no-op). `legacyNotifs` gatea el sistema de notificaciones automáticas
   ANTERIOR (reglas, encuesta, `_runDueSchedules`); lo manual no depende de él. Registro:
@@ -370,7 +379,7 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
 
 - **Todo lo de BANCO / CBU se activa desde 🏛️ Bancos — Configuración (owner, 2026-12-15):** "quiero que todo lo que sea BANCO, CBU,
   etc. se active desde BANCOS CONFIGURACION así está todo separado correctamente". Una llave o tarjeta nueva de banco / CBU va en esa
-  sección, nunca en COMANDOS (llaves: sumar a `featureFlags.BANK_KEYS`, bloque "🔌 Funciones de banco"). Hoy: CBU por DNI (#131).
+  sección, nunca en COMANDOS (llaves: sumar a `featureFlags.BANK_KEYS`, bloque "🔌 Funciones de banco"). Hoy: CBU por DNI (#131) y el registro compartido (#137).
 - **CBU por DNI (owner, 2026-12-06):** el DNI del cliente se guarda SIEMPRE como DNI (nunca CUIT/CUIL) y solo del documento de QUIEN
   ENVÍA (nunca del titular / banco que recibe); ante la duda no se guarda nada. El comprobante es fuente válida y activa el CBU especial
   por sí solo ("no va a pasar nunca q fingan un dni falso"). Sin DNI conocido ⇒ el CBU de todos. No cambiarlo sin que el owner lo pida. Y nunca

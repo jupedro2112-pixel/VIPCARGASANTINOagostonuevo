@@ -3286,7 +3286,7 @@ async function sendCBU() {
     }
 }
 
-async function handleDeposit() {
+async function handleDeposit(sharedForce) {
     const amount = parseFloat(document.getElementById('depositAmount').value);
     const bonus = parseFloat(document.getElementById('depositBonus').value) || 0;
     const description = document.getElementById('depositDesc').value;
@@ -3316,12 +3316,14 @@ async function handleDeposit() {
                 userId: selectedUserId,
                 amount,
                 bonus,
-                description
+                description,
+                sharedForce: sharedForce === true // #251: el cajero ya vio el aviso "ya cargada en otra app" y confirmó
             })
         });
         
         const data = await response.json();
         
+        if (data.code === 'SHARED_TAKEN' && data.canForce && sharedForce !== true && confirm('🔗 ' + data.error + '\n\n¿Verificaste que es OTRA transferencia y la querés cargar igual?')) return await handleDeposit(true);
         if (!response.ok) {
             throw new Error(data.error || 'Error al realizar depósito');
         }
@@ -5615,7 +5617,7 @@ window.saveFeatures = saveFeatures; window.saveRegistrationMode = saveRegistrati
 
 // ====== #245 (owner) 🔌 Funciones de banco: CBU por DNI se prende en 🏛️ Bancos — Configuración ======
 // Misma llave (Config['features']) y misma ruta que COMANDOS; solo se manda la parte de los bancos (el server mezcla, no pisa las demás).
-const _BANK_FEATURE_KEYS = ['dniCbu'];
+const _BANK_FEATURE_KEYS = ['dniCbu', 'sharedLedger'];
 // Lo último que se DIBUJÓ: al guardar se mandan solo las llaves que el admin cambió respecto de eso (auditoría #245: con varias
 // instancias, una relectura puede volver con el valor viejo de otra y, mandándolo todo, apagaría una llave recién prendida).
 let _bankFeaturesShown = {};
@@ -5642,8 +5644,9 @@ async function loadBankFeatures() {
         if (!j.canEdit || !_bankFeaturesKeys.length) hide();
         else { if (form) form.style.display = ''; if (header) header.style.display = ''; _renderBankFeatures(f, _bankFeaturesLabels, _bankFeaturesKeys); }
     } catch (_) { hide(); }
-    // La tarjeta aparece / desaparece según la llave (vuelve a preguntarle al server).
+    // Las tarjetas aparecen / desaparecen según la llave (cada una vuelve a preguntarle al server).
     try { loadDniCbuCard(); } catch (_) {}
+    try { loadSharedLedger(); } catch (_) {}
 }
 async function saveBankFeatures() {
     const features = {};
@@ -5657,15 +5660,62 @@ async function saveBankFeatures() {
         const r = await authFetch('/api/admin/features', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ features }) });
         const j = await r.json().catch(() => ({})); if (!r.ok) { showToast(j.error || 'No se pudo guardar', 'error'); return; }
         const after = j.features || {}; const changed = Array.isArray(j.changed) ? j.changed : [];
-        showToast(changed.length ? ('Guardado: ' + changed.map((k) => (k === 'dniCbu' ? 'CBU por DNI' : k) + ' ' + (after[k] ? 'prendido' : 'apagado')).join(', ')) : 'Sin cambios', 'success');
+        showToast(changed.length ? ('Guardado: ' + changed.map((k) => (k === 'dniCbu' ? 'CBU por DNI' : (k === 'sharedLedger' ? 'Registro compartido' : k)) + ' ' + (after[k] ? 'prendido' : 'apagado')).join(', ')) : 'Sin cambios', 'success');
         // Se dibuja con lo que devolvió el POST (la verdad recién escrita), sin releer (otra instancia puede tener memoria vieja).
         if (j.features) { applyFeatureNav(after); _renderBankFeatures(after, _bankFeaturesLabels, _bankFeaturesKeys); }
         // Solo se recarga la tarjeta cuya llave cambió.
         if (changed.includes('dniCbu')) { try { loadDniCbuCard(); } catch (_) {} }
+        if (changed.includes('sharedLedger')) loadSharedLedger();
     } catch (_) { showToast('Error de conexión', 'error'); }
     finally { if (btn) btn.disabled = false; }
 }
 window.loadBankFeatures = loadBankFeatures; window.saveBankFeatures = saveBankFeatures;
+
+// ====== #251 🔗 Registro compartido entre apps (solo admin general, con su llave prendida) ======
+function _cardShow(id, on) { for (const s of ['Form', 'Header']) { const el = document.getElementById(id + s); if (el) el.style.display = on ? '' : 'none'; } }
+async function loadSharedLedger() {
+    try {
+        const r = await authFetch('/api/admin/shared-ledger');
+        if (!r.ok) { _cardShow('sharedLedger', false); return; }
+        const j = await r.json(); _cardShow('sharedLedger', true);
+        document.getElementById('sharedLedgerMode').value = j.mode;
+        const st = document.getElementById('sharedLedgerState');
+        const conn = !j.configured ? '🔴 Falta la dirección de la base común (<code>BANK_SHARED_URI</code> en los secrets).'
+            : (!j.app ? '🔴 Falta <code>PUBLIC_BASE_URL</code>: sin eso esta app no tiene nombre.' : (j.connected ? '🟢 Conectado' : '🔴 Sin conexión: ' + escapeHtml(j.error || 'no contesta')));
+        st.innerHTML = conn + (j.app ? ' · esta app es <b>' + escapeHtml(j.app) + '</b>' : '') + (j.connected ? ' · historial ' + (j.peopleReady ? 'listo' : 'cargándose…') : '') +
+            ((j.apps || []).length ? '<br>Apps conectadas: ' + j.apps.map((a) => '<b>' + escapeHtml(a.app) + '</b> (' + (a.mode === 'block' ? 'frena' : 'aviso') + ', ' + escapeHtml(fmtFechaHoraAR(a.at)) + ')' + (Date.now() - new Date(a.at).getTime() > 3600000 ? ' 🔴 sin señal <button type="button" class="btn btn-sm btn-secondary" data-shared-app="' + escapeHtml(a.app) + '" onclick="sharedRemoveApp(this.dataset.sharedApp)">Sacar</button>' : '')).join(' · ') : '');
+        document.getElementById('sharedLedgerEvents').innerHTML = (j.events || []).length ? '<b>Últimos avisos</b><br>' + j.events.map((e) =>
+            escapeHtml(fmtFechaHoraAR(e.at)) + ' · <b>' + escapeHtml(e.kind) + '</b> · ' + escapeHtml(e.app) + (e.username ? ' @' + escapeHtml(e.username) : '') + ' ↔ ' + escapeHtml(e.other || '?') + (e.otherUser ? ' @' + escapeHtml(e.otherUser) : '') + (e.amount ? ' · $' + Number(e.amount).toLocaleString('es-AR') : '')).join('<br>') : '';
+    } catch (_) { _cardShow('sharedLedger', false); }
+}
+async function saveSharedLedger() {
+    const mode = document.getElementById('sharedLedgerMode').value;
+    if (mode === 'block' && !confirm('Desde ahora una transferencia que ya cargó otra app NO se va a poder cargar acá. ¿Confirmás?')) return;
+    const btn = document.getElementById('sharedLedgerSaveBtn'); btn.disabled = true;
+    try {
+        const r = await authFetch('/api/admin/shared-ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
+        const j = await r.json().catch(() => ({}));
+        showToast(r.ok ? (mode === 'block' ? '⛔ Frena las repetidas' : '👀 Modo aviso') : (j.error || 'No se pudo guardar'), r.ok ? 'success' : 'error');
+        loadSharedLedger();
+    } catch (_) { showToast('Error de conexión', 'error'); } finally { btn.disabled = false; }
+}
+async function sharedRelease(movementId) {
+    if (!confirm('Otra app tomó esta transferencia y no la terminó de cargar.\n\n¿Verificaste en esa app que NO se cargó? Al soltarla se va a poder cargar acá.')) return;
+    try {
+        const r = await authFetch('/api/admin/shared-ledger/release', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ movementId }) });
+        const j = await r.json().catch(() => ({}));
+        showToast(!r.ok ? (j.error || 'No se pudo') : (j.released ? 'Suelta: ya se puede cargar a mano' : 'No se soltó: ya figura cargada o la tomaron hace menos de 30 minutos'), r.ok && j.released ? 'success' : 'error');
+        if (r.ok && j.released) loadHgcashMovements(window._hgcashPage || 1);
+    } catch (_) { showToast('Error de conexión', 'error'); }
+}
+async function sharedRemoveApp(name) {
+    if (!confirm('¿Sacar a ' + name + ' del registro? Hacelo solo si esa app ya NO se usa.')) return;
+    try {
+        const r = await authFetch('/api/admin/shared-ledger/remove-app', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: name }) });
+        const j = await r.json().catch(() => ({})); showToast(r.ok ? 'App sacada del registro' : (j.error || 'No se pudo'), r.ok ? 'success' : 'error'); loadSharedLedger();
+    } catch (_) { showToast('Error de conexión', 'error'); }
+}
+window.loadSharedLedger = loadSharedLedger; window.saveSharedLedger = saveSharedLedger; window.sharedRelease = sharedRelease; window.sharedRemoveApp = sharedRemoveApp;
 
 // ====== #242 CBU por DNI (server: bloque `#242 CBU POR DNI` + src/services/dniCbu.js). Solo con la función prendida. ======
 // Tarjeta en 🏛️ Bancos — Configuración (admin general; #245, antes en COMANDOS) + cartel "🏦 CBU ESPECIAL" en el chat y distintivo en Usuarios (admin, cargas, retiros).
@@ -7147,6 +7197,14 @@ function hgcashStatusBadge(st) {
     return '<span style="background:' + color + ';color:#fff;border-radius:9px;padding:2px 8px;font-size:10.5px;white-space:nowrap;">' + escapeHtml(label) + '</span>';
 }
 
+// #251: estado en el registro compartido (vacío si la función nunca se usó) + "Soltar" un reclamo que otra app dejó sin terminar.
+function _sharedMovTag(m) {
+    let h = '';
+    if (m.sharedTakenBy) h += '<br><span style="font-size:10px;color:#ffb347;">🔗 ' + (m.sharedSync === 'conflict' ? 'CARGADA TAMBIÉN en ' : 'ya cargada en ') + escapeHtml(m.sharedTakenBy) + '</span>';
+    if (['pending', 'no_match', 'needs_review', 'error'].includes(m.matchStatus) && /^tomada \(sin terminar\)/.test(m.chargeError || '')) h += '<br><button class="btn btn-sm btn-secondary" data-mid="' + escapeHtml(m.movementId) + '" onclick="sharedRelease(this.dataset.mid)" title="La tomó otra app y no la cargó">🔓 Soltar</button>';
+    return h;
+}
+
 async function loadHgcashMovements(page = 1) {
     const body = document.getElementById('hgcashMovBody');
     const pag = document.getElementById('hgcashMovPagination');
@@ -7186,7 +7244,7 @@ async function loadHgcashMovements(page = 1) {
                 '<td style="font-size:11px;">' + escapeHtml(cbuOrigen) + '</td>' +
                 '<td>' + escapeHtml(destino) + '</td>' +
                 '<td style="font-size:11px;">' + escapeHtml(cbuDestino) + '</td>' +
-                '<td>' + hgcashStatusBadge(m.matchStatus) + (m.chargeError ? '<br><span style="color:#dc3545;font-size:10px;">' + escapeHtml(String(m.chargeError).slice(0,60)) + '</span>' : '') + '</td>' +
+                '<td>' + hgcashStatusBadge(m.matchStatus) + (m.chargeError ? '<br><span style="color:#dc3545;font-size:10px;">' + escapeHtml(String(m.chargeError).slice(0,60)) + '</span>' : '') + _sharedMovTag(m) + '</td>' +
                 '<td>' + escapeHtml(usuario) + '</td>' +
                 '<td style="font-size:11px;">' + escapeHtml(op) + '</td>' +
                 '</tr>';

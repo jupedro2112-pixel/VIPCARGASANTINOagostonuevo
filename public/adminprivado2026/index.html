@@ -937,6 +937,25 @@
                             </div>
                         </div>
 
+                        <!-- #251 REGISTRO COMPARTIDO entre apps (solo admin general y con la función prendida) -->
+                        <div class="panel-subheader" style="margin-top: 24px; display:none;" id="sharedLedgerHeader">
+                            <h3>🔗 Registro compartido entre apps</h3>
+                        </div>
+                        <div class="cbu-form" id="sharedLedgerForm" style="display:none;">
+                            <p style="color:#aaa;font-size:12px;line-height:1.5;margin:0 0 10px;">
+                                Las apps que comparten banco anotan en una base común qué transferencia ya cargaron, para que la misma <b>no se cargue en dos apps</b>.<br>
+                                <b>👀 Modo aviso</b>: se carga como siempre y, si otra app ya la cargó, avisa en el chat. <b>⛔ Frenar</b>: no la deja cargar por segunda vez.<br>
+                                Solo cubre las apps conectadas, y no ve las fichas cargadas directo en el panel de la plataforma.
+                            </p>
+                            <div id="sharedLedgerState" style="font-size:12.5px;line-height:1.6;margin-bottom:10px;"></div>
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <select id="sharedLedgerMode" style="width:auto;"><option value="warn">👀 Modo aviso (no frena)</option><option value="block">⛔ Frenar las repetidas</option></select>
+                                <button type="button" class="btn-primary" id="sharedLedgerSaveBtn" onclick="saveSharedLedger()">💾 Guardar</button>
+                                <button type="button" class="btn btn-secondary" onclick="loadSharedLedger()">🔄 Probar conexión</button>
+                            </div>
+                            <div id="sharedLedgerEvents" style="font-size:12px;line-height:1.6;margin-top:12px;"></div>
+                        </div>
+
                         <!-- #242 CBU por DNI (solo admin general y con la función prendida; oculta de fábrica) -->
                         <div class="panel-subheader" style="margin-top: 24px; display:none;" id="dniCbuHeader">
                             <h3>🪪 CBU por DNI</h3>

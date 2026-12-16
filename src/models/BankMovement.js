@@ -88,6 +88,10 @@ const bankMovementSchema = new mongoose.Schema({
   outKind: { type: String, default: null },              // salientes: payout | unknown | sweep (solo etiqueta: acá no hay bajadas)
   payoutId: { type: String, default: null },             // PendingPayout.id del retiro que originó la salida
 
+  // #251 (#137) registro compartido entre apps (sin default: solo se escriben con la función prendida)
+  sharedSync: { type: String },    // 'ok' = anotada en la base común | 'conflict' = otra app ya la tenía (posible carga doble)
+  sharedTakenBy: { type: String }, // la app que la cargó
+
   migWaitNoted: { type: Boolean, default: false }, // #129 (réplica #201): ya se avisó al agente que la carga espera la mudanza del cliente
   createdAt: { type: Date, default: Date.now, index: true }
 }, {
@@ -96,6 +100,8 @@ const bankMovementSchema = new mongoose.Schema({
 
 // Búsqueda de candidatos para matchear con un comprobante.
 bankMovementSchema.index({ direction: 1, matchStatus: 1, amount: 1, createdAt: -1 });
+// #251: consultas por minuto del registro compartido (por fecha, sin monto).
+bankMovementSchema.index({ direction: 1, matchStatus: 1, createdAt: -1 });
 // #128 (#271c) Sorteos: multicuenta por banco (movimientos de un grupo de clientes).
 bankMovementSchema.index({ matchedUserId: 1, matchStatus: 1 });
 // #128c Sorteos: la segunda consulta de multicuenta busca por CUIT / nombre de origen (`fromKey` ya tiene índice).
