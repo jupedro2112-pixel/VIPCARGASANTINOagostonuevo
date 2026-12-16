@@ -257,8 +257,8 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
   reintente un premio la consulta primero**. Test: `node scripts/test-sorteos-platform.js` (además de los tres de siempre).
 - **Registro compartido entre apps (#137, réplica del #251 de AUTOREEMBOLSOSjygactivo; APAGADO de fábrica, llave `sharedLedger` +
   `Config['sharedLedger'].mode` `warn`|`block`):** todo camino NUEVO que acredite una transferencia del banco llama a `_sharedClaim` justo antes
-  de `plat.depositToUser` y suelta (`_sharedRelease`) SOLO si la carga seguro no salió (un fallo con `notConfirmed` no cuenta). Decide solo ENTRE
-  apps: no reemplaza a `claiming` ni a `HgcashCharge`. `src/services/sharedLedger.js` es el protocolo común (copia byte a byte del origen) y
+  de `plat.depositToUser` y suelta (`_sharedRelease`) SOLO si la carga seguro no salió (`_sharedSureNotIn(result)`; a mano, por `_sharedReleaseManual`). No
+  cerrar solo algo con `_sharedOwnDoubt` (#137b). Decide solo ENTRE apps: no reemplaza a `claiming` ni a `HgcashCharge`. `src/services/sharedLedger.js` es el protocolo común (copia byte a byte del origen) y
   `_normName` / `_bankFromKey` / el formato de `movementId` también: cambiarlos acá solo rompe el reconocimiento entre apps. `BANK_SHARED_URI` va
   en los secrets, nunca en el repo, el panel ni un log; cada app con nombre distinto. No renombrar `// ===== #251 REGISTRO COMPARTIDO` / su
   `fin`. Detalle en `docs/ARCHITECTURE.md` §16. Test: `node scripts/test-shared-ledger.js`.

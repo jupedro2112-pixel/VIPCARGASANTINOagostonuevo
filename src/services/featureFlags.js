@@ -56,9 +56,9 @@ function _normalize(raw) {
 async function getAll() {
   const now = Date.now();
   if (_cache.v && now - _cache.at < TTL_MS) return _cache.v;
-  let raw = null, failed = false;
-  try { raw = await Config.get(KEY, null); } catch (_) { failed = true; /* sin DB: todo apagado */ }
-  _cache = { at: now, v: _normalize(raw), failed };
+  let raw = null;
+  try { raw = await Config.get(KEY, null); } catch (_) { /* sin DB: todo apagado */ }
+  _cache = { at: now, v: _normalize(raw) };
   return _cache.v;
 }
 
@@ -67,9 +67,6 @@ async function isOn(name) {
   const all = await getAll();
   return all[name] === true;
 }
-
-// #251: true = lo que está en memoria NO se pudo leer de la base (quedó todo "apagado"). Para quien no puede confundir un corte con "apagado".
-function readFailed() { return _cache.failed === true; }
 
 // `patch` = { flag: boolean, ... }; devuelve { before, after, changed:[flag...] }.
 async function set(patch, updatedBy) {
@@ -90,4 +87,4 @@ async function set(patch, updatedBy) {
 
 function invalidate() { _cache = { at: 0, v: null }; }
 
-module.exports = { BANK_KEYS, KEY, DEFAULTS, LABELS, getAll, isOn, readFailed, set, invalidate };
+module.exports = { BANK_KEYS, KEY, DEFAULTS, LABELS, getAll, isOn, set, invalidate };

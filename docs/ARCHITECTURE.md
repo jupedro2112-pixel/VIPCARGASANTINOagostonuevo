@@ -1543,7 +1543,7 @@ mongoose, perezosa, `BANK_SHARED_URI`. Llave `sharedLedger` + `Config['sharedLed
   mano sin transferencia, 3 d), `people` (hash de titular → apps), `apps` (latido), `events`. Titulares, CUIT y CBU van como sha256.
 - **Claves:** `c:<COELSA>` y `m:<banco>:<movementId>` (hgcash: id del aviso; Finpro: `fp:…`). Se reclaman todas o ninguna.
 - **Reclamo:** `_sharedClaim` justo antes de `plat.depositToUser`, en `hgcashAutoCarga` y en `POST /api/admin/deposit`. `_sharedRelease` solo
-  si la carga seguro no salió: falló antes, `platformNotSent` o rechazo limpio (no si trae `notConfirmed`, marca de
+  si la carga seguro no salió: falló antes, `platformNotSent` o rechazo seguro (no si trae `notConfirmed`, marca de
   `jugaygana.depositToUser` para HTML / corte / respuesta vacía). Lo dudoso queda tomado y la otra app lo manda a revisión.
 - **Frenada (automática):** ya cargada en otra app ⇒ `duplicate` + `sharedTakenBy`; tomada sin terminar o base caída ⇒ `needs_review`; se
   suelta el `HgcashCharge`. Acá no hay bandeja con asignación: se resuelve con una carga a mano a ese cliente por el mismo monto.
@@ -1553,5 +1553,9 @@ mongoose, perezosa, `BANK_SHARED_URI`. Llave `sharedLedger` + `Config['sharedLed
 - **`_sharedSyncTick` (1 min):** anota lo cargado acá en los últimos 3 días (`BankMovement.sharedSync`: `ok` | `conflict` = POSIBLE CARGA DOBLE),
   marca lo pendiente que cargó otra app (`sharedTakenBy`; en `block` pasa a `duplicate`, salvo una carga propia en duda) y lee el historial de
   titulares (`Config['sharedledgerpeople']`, se reinicia al prender la llave).
-- **Modo si falla la base local:** vale el último conocido (`featureFlags.readFailed()` distingue "apagado" de "no se pudo leer").
+- **Modo:** `_sharedMode` lee la llave y el modo directo de Config, sin la memoria de `featureFlags`; si la base falla vale el último conocido.
+- **#137b.** Rechazo seguro = `_sharedSureNotIn`. La manual suelta por `_sharedReleaseManual` (solo si la transferencia sigue como se la vio:
+  acá no se reserva antes, la pudo tomar la automática). Al forzar se reclama la siguiente igual (`excludeIds`). `shadow_matched` (24 h)
+  cuenta SOLO con el registro prendido. `_sharedNoteUnlinked` anota `c:<COELSA>` con un único comprobante y sin forzar. `_sharedOwnDoubt`
+  (`chargeAttempts > 0` o texto AMBIGUO / SIN CONFIRMAR): no se cierra sola, avisa una vez (`_sharedDoubtNote`) y se cierra al forzar.
 - **Panel:** tarjeta 🔗 en 🏛️ Bancos — Configuración; en Movimientos hgcash, "ya cargada en …" y "🔓 Soltar" (más de 30 min, nunca algo cargado).

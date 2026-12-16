@@ -1210,7 +1210,7 @@ const CBU_SP = mkCbu('2850590', '9409418135201'), CBU_ALL = mkCbu('0170099', '22
     const bfm = await runBf(mut(admBlock, "if (failed) { if (st)", "if (false) { if (st)"));
     t('mutación (#242d panel): sin ese corte el "Listo" tapa el error → se nota', bfm.toasts.some((x) => /^Listo/.test(x[0])));
   }
-  t('panel: versión del SW del panel v68', /CACHE_VERSION = 'v68'/.test(read('public/admin-sw.js')));
+  t('panel: versión del SW del panel v69', /CACHE_VERSION = 'v69'/.test(read('public/admin-sw.js')));
   // ===== #131 (réplica #245) — la tarjeta y la llave viven en 🏛️ Bancos — Configuración (no en COMANDOS)
   {
     const secOf = (id) => { const i = html.indexOf('id="' + id + '"'); const k = html.lastIndexOf('<section id="', i); return html.slice(k + 13, html.indexOf('"', k + 13)); };

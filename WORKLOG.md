@@ -8,6 +8,24 @@
 
 ## Sesión 2026-12-16
 
+### 137b. 🔗 Registro compartido: correcciones de la auditoría independiente (réplica del #251d y puntos propios). Sigue APAGADO
+
+- **Forzar con dos transferencias iguales:** cada una se reclama antes de usarla (`excludeIds`, lista); las tomadas se saltean con su nota.
+- **A mano ANTES del aviso del banco:** con UN solo comprobante de ese monto y con COELSA, queda anotada como cargada (no si se forzó).
+- **Banco en modo sombra:** con el registro prendido, la carga a mano también cuenta lo `shadow_matched` de las últimas 24 h. Apagado, nunca.
+- **Atraso en la sincronización:** se anota primero lo más nuevo.
+- **La carga a mano no suelta un reclamo que está usando la automática de acá:** suelta solo si la transferencia sigue como la vio.
+- **Intento propio sin resolver** (`chargeAttempts > 0` o texto de duda) que otra app ya cargó: no se cierra como duplicada; queda con aviso
+  "POSIBLE CARGA DOBLE" (una vez) y el 409 lo dice. Si el cajero fuerza, se cierra conservando la duda.
+- **Carga a mano sin respuesta clara:** deja "SIN CONFIRMAR: verificar en la plataforma" en la transferencia.
+- **"🔓 Soltar"** limpia el texto si la otra app ya la había soltado, y dice si está libre, cargada o tomada hace poco. La carga a mano
+  correcta también limpia "tomada (sin terminar)…".
+- **Rechazo seguro** (`_sharedSureNotIn`): no lo es un código `http_…` (salvo 422) ni un HTTP 403 / 408 / 409 / 425 / 429 de jugaygana.io.
+- **`_sharedMode` lee la llave directo de la base:** una primera lectura fallida ya no deja la función apagada 30 s. Se quitó `readFailed()`.
+- **Quedan:** el caso `rate_limited_local` tras un envío sin respuesta (el owner decidió dejarlo); una carga a mano en duda SIN transferencia en la
+  bandeja no deja nada en el registro; entre mirar la transferencia y soltar el reclamo hay un instante sin candado.
+- Test: `node scripts/test-shared-ledger.js` (100). Panel v69.
+
 ### 137. 🔗 Registro compartido de transferencias entre apps (réplica del #251 / #251b / #251c de AUTOREEMBOLSOSjygactivo) — APAGADO de fábrica
 
 Las apps del owner comparten banco y ninguna sabía si otra ya había cargado la misma transferencia. Ahora todas anotan en una base de
@@ -22,7 +40,7 @@ Mongo chica y aparte (`BANK_SHARED_URI`, en los secrets) qué transferencia est�
     consume ESA; forzada, no la consume. El cajero siempre puede confirmar que es otra transferencia.
   - La JUGAYGANA vieja acá contesta "fallo" también cuando no se sabe: `jugaygana.depositToUser` marca esos casos con `notConfirmed`
     (marca inerte) y el reclamo NO se suelta.
-  - `featureFlags.isOn` contesta "apagado" si la base falla: `readFailed()` (nuevo) deja que el registro conserve el último modo conocido.
+  - `featureFlags.isOn` contesta "apagado" si la base falla: el registro conserva el último modo conocido (ver 137b).
   - Los avisos por Telegram no salen (esta app no tiene): quedan en el chat y en la tarjeta 🔗.
 - **No se replicó** la carga sin comprobante (#252) ni el #253: el reintento tras una excepción en `hgcashAutoCarga` sigue como estaba.
 - **Límites:** transferencias sin vincular al cliente y sin comprobante legible, cargas por una suma de varias transferencias, modo sombra
