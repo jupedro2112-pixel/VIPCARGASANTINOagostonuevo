@@ -315,7 +315,7 @@ function formatRevenueDate(date, epochSecs) {
  * @param {Object} authInfo - info de autenticación con token
  * @param {number|string} jugayganaUserId - ID numérico del usuario en el proveedor (child_user_id)
  */
-async function callRevenueEndpoint(username, fromFormatted, toFormatted, authInfo, jugayganaUserId) {
+async function callRevenueEndpoint(username, fromFormatted, toFormatted, authInfo, jugayganaUserId, timeoutMs = null) {
   const { token } = authInfo;
   const headers = buildAuthHeaders(token);
 
@@ -347,10 +347,9 @@ async function callRevenueEndpoint(username, fromFormatted, toFormatted, authInf
   if (_tokenField) safeBody.token = '<redacted>';
   logger.debug(`[ReferralRevenue] Request body: ${JSON.stringify(safeBody)}`);
 
-  return reportsClient.post(ADMIN_API_URL, body, {
-    headers,
-    validateStatus: () => true
-  });
+  const cfg = { headers, validateStatus: () => true };
+  if (Number(timeoutMs) > 0) cfg.timeout = Number(timeoutMs); // #133: espera propia de ESTA lectura (reembolsos); sin él, la de siempre (30 s)
+  return reportsClient.post(ADMIN_API_URL, body, cfg);
 }
 
 /**
@@ -644,7 +643,7 @@ function parseRoyaltyResponse(data, username, periodKey) {
  * @param {string} [periodLabel='custom'] - etiqueta del período (solo para logging)
  * @returns {Object} { success, totalGgr, totalBets, totalWins, ... } o { success: false, error, totalGgr: 0 }
  */
-async function getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, periodLabel = 'custom') {
+async function getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, periodLabel = 'custom', opts = null) {
   if (jugayganaUserId === null || jugayganaUserId === undefined) {
     logger.warn(
       `[ReferralRevenue] [Refund] referredUser=${username} jugayganaUserId=null | ` +
@@ -671,7 +670,7 @@ async function getUserNetwinForDateRange(username, jugayganaUserId, fromDate, to
   }
 
   try {
-    const resp = await callRevenueEndpoint(username, fromFormatted, toFormatted, authInfo, jugayganaUserId);
+    const resp = await callRevenueEndpoint(username, fromFormatted, toFormatted, authInfo, jugayganaUserId, opts && opts.timeoutMs);
 
     if (resp.status === 200) {
       const hasData = resp.data && typeof resp.data === 'object' && !Array.isArray(resp.data);

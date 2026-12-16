@@ -573,23 +573,97 @@ function _fail(error) { return { success: false, error, totalGgr: 0 }; }
 const OLD_NETWIN_CUTOFF_MS = Date.parse('2027-01-01T00:00:00-03:00');
 function oldNetwinCut() { return Date.now() >= OLD_NETWIN_CUTOFF_MS; }
 
-async function getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, periodLabel = 'custom') {
+// ------------------------------------------------------------
+// #133 REEMBOLSO-LENTO (réplica #278 de BUFFALOGIROX) — SOLO LECTURA, no toca el motor de mudanza.
+// `opts.staleOk` (solo la PANTALLA de reembolsos, nunca con `fresh`): si la plataforma tarda, la última lectura buena del MISMO
+// rango (no $0). jugaygana.io lo resuelve dentro de giroxService.getPlayerStats; la JUGAYGANA vieja, acá abajo con la misma regla
+// (al instante si hay lectura guardada, refresco de fondo si tiene > 10 min con pausa de 3 min tras un fallo; sin lectura, UNA
+// lectura larga por clave y la pantalla espera ~18 s). Los RECLAMOS (pagan) pasan `fresh:true` + `timeoutMs` / `retryable:false` /
+// `maxQueueWaitMs` y NUNCA ven una lectura guardada.
+// ------------------------------------------------------------
+const _oldNwLastGood = new Map(); // clave → { data, ts }
+const OLD_NW_LAST_GOOD_MAX = 20000;
+const OLD_NW_REFRESH_MS = 10 * 60 * 1000;
+const OLD_NW_BG_TIMEOUT_MS = 50000;
+const OLD_NW_SCREEN_WAIT_MS = 18000;
+const OLD_NW_FAIL_COOLDOWN_MS = 3 * 60 * 1000;
+const _oldNwRefreshing = new Set();
+const _oldNwFailAt = new Map();
+const _oldNwLongReads = new Map();
+function _oldNwKey(username, jgId, fromDate, toDate) {
+  return `${String(username || '').toLowerCase()}|${jgId}|${new Date(fromDate).getTime()}|${new Date(toDate).getTime()}`;
+}
+async function _oldNwReadFresh(username, jgId, fromDate, toDate, label, timeoutMs) {
+  const r = await referralRevenueService.getUserNetwinForDateRange(username, jgId, fromDate, toDate, label, timeoutMs ? { timeoutMs } : null);
+  if (r && r.success) {
+    const k = _oldNwKey(username, jgId, fromDate, toDate);
+    _oldNwLastGood.delete(k); _oldNwLastGood.set(k, { data: r, ts: Date.now() });
+    if (_oldNwLastGood.size > OLD_NW_LAST_GOOD_MAX) _oldNwLastGood.delete(_oldNwLastGood.keys().next().value);
+  }
+  return r;
+}
+async function _oldNwRead(username, jgId, fromDate, toDate, label, o) {
+  if (!(o && o.staleOk && !o.fresh) || jgId == null) {
+    return _oldNwReadFresh(username, jgId, fromDate, toDate, label, (o && o.timeoutMs) || null);
+  }
+  const k = _oldNwKey(username, jgId, fromDate, toDate);
+  const lg = _oldNwLastGood.get(k);
+  if (lg) {
+    const age = Date.now() - lg.ts;
+    if (age > OLD_NW_REFRESH_MS && !_oldNwRefreshing.has(k) && Date.now() - (_oldNwFailAt.get(k) || 0) > OLD_NW_FAIL_COOLDOWN_MS) {
+      _oldNwRefreshing.add(k);
+      _oldNwReadFresh(username, jgId, fromDate, toDate, label, OLD_NW_BG_TIMEOUT_MS)
+        .then((x) => { if (x && x.success) _oldNwFailAt.delete(k); else _oldNwFailAt.set(k, Date.now()); })
+        .catch(() => { _oldNwFailAt.set(k, Date.now()); })
+        .finally(() => _oldNwRefreshing.delete(k));
+    }
+    return age > OLD_NW_REFRESH_MS ? Object.assign({}, lg.data, { stale: true, staleAt: lg.ts }) : lg.data;
+  }
+  let longRead = _oldNwLongReads.get(k);
+  if (!longRead) {
+    longRead = _oldNwReadFresh(username, jgId, fromDate, toDate, label, OLD_NW_BG_TIMEOUT_MS)
+      .catch((e) => ({ success: false, error: (e && e.message) || 'error', totalGgr: 0 }))
+      .finally(() => _oldNwLongReads.delete(k));
+    _oldNwLongReads.set(k, longRead);
+  }
+  let timer = null;
+  const waited = await Promise.race([longRead, new Promise((resolve) => { timer = setTimeout(() => resolve(null), OLD_NW_SCREEN_WAIT_MS); })]);
+  if (timer) clearTimeout(timer);
+  if (waited) return waited;
+  return { success: false, error: 'La plataforma está calculando tu período. Volvé a abrir en un momento.', code: 'pending', totalGgr: 0 };
+}
+
+async function getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, periodLabel = 'custom', opts = null) {
+  const o = opts || {};
+  const screen = !!(o.staleOk && !o.fresh); // #133: solo mostrar
   const route = await routeFor(username);
   if (route.provider !== 'partner') {
-    return referralRevenueService.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, periodLabel);
+    return _oldNwRead(username, jugayganaUserId, fromDate, toDate, periodLabel, o);
   }
-  const st = await girox.getPlayerStats(username, fromDate, toDate, periodLabel, { fresh: true });
+  // #133: pantalla → staleOk; resto → fresh como siempre + (si el que llama lo pide) espera / un intento / cola corta.
+  const gOpts = screen ? { staleOk: true } : { fresh: true };
+  if (!screen) {
+    if (o.timeoutMs) gOpts.timeoutMs = o.timeoutMs;
+    if (o.retryable === false) gOpts.retryable = false;
+    if (o.maxQueueWaitMs != null) gOpts.maxQueueWaitMs = o.maxQueueWaitMs;
+  }
+  const migratedAt = route.user && route.user.platformMigratedAt ? new Date(route.user.platformMigratedAt) : null;
+  const jgId = jugayganaUserId != null ? jugayganaUserId : (route.user && route.user.jugayganaUserId);
+  const needOld = !oldNetwinCut() && jgId != null && (!migratedAt || fromDate < migratedAt); // #204: desde el corte no se lee la vieja
+  // #133: las dos partes EN PARALELO (antes, una detrás de la otra: un reclamo podía pasar el corte de 60 s de nginx).
+  const [st, old] = await Promise.all([
+    girox.getPlayerStats(username, fromDate, toDate, periodLabel, gOpts),
+    needOld ? _oldNwRead(username, jgId, fromDate, toDate, periodLabel, o)
+      .catch((e) => ({ success: false, error: (e && e.message) || String(e), totalGgr: 0 })) : Promise.resolve(null)
+  ]);
   if (!st.success) return _fail(`jugaygana.io: ${girox.errToString(st.error)}`);
   const newGgr = _netwinScope() === 'casino' ? st.casinoNetwin : st.netwin;
   let oldGgr = 0, oldBets = 0, oldWins = 0, oldUsed = false;
-  const migratedAt = route.user && route.user.platformMigratedAt ? new Date(route.user.platformMigratedAt) : null;
-  const jgId = jugayganaUserId != null ? jugayganaUserId : (route.user && route.user.jugayganaUserId);
-  if (!oldNetwinCut() && jgId != null && (!migratedAt || fromDate < migratedAt)) { // #204: desde el corte no se lee la vieja
-    const old = await referralRevenueService.getUserNetwinForDateRange(username, jgId, fromDate, toDate, periodLabel);
+  if (needOld) {
     if (!old.success) return _fail(`JUGAYGANA (tramo anterior a la mudanza): ${jugaygana.errToString(old.error)}`);
     oldGgr = Number(old.totalGgr) || 0; oldBets = Number(old.totalBets) || 0; oldWins = Number(old.totalWins) || 0; oldUsed = true;
   }
-  return {
+  const out = {
     success: true, username, period: periodLabel, currency: 'ARS',
     totalBets: oldBets + (Number(st.wagered) || 0),
     totalWins: oldWins + (Number(st.payout) || 0),
@@ -598,6 +672,8 @@ async function getUserNetwinForDateRange(username, jugayganaUserId, fromDate, to
     individualRevenueFound: true, usedGlobalAggregate: false, revenueScope: 'perUser',
     platform: 'partner', platformParts: { old: oldUsed ? oldGgr : null, partner: Number(newGgr) || 0 }
   };
+  if (st.stale || (old && old.stale)) out.stale = true; // #133: informativo (solo puede pasar con staleOk = pantalla)
+  return out;
 }
 // ------------------------------------------------------------
 // #225 SORTEOS — LO APOSTADO por jugador (solo lectura; no mueve plata). El motor de sorteos

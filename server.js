@@ -9124,6 +9124,18 @@ function refundTierRangeForPeriodStart(startDateStr) {
   return jugaygana.getMonthToDateRangeForDateArgentina(`${String(startDateStr).slice(0, 7)}-${String(lastDay).padStart(2, '0')}`);
 }
 
+// #133 REEMBOLSO-LENTO (réplica #278 de BUFFALOGIROX): para los jugadores que más juegan, el mes entero tardaba más de 20 s ⇒ la
+// pantalla mostraba $0 y el reclamo fallaba una y otra vez (o pasaba el corte de 60 s de nginx: el cliente veía "error" y la plata
+// entraba igual). La PANTALLA lee con `staleOk` (última lectura buena del mismo rango, al instante; ver plat.getUserNetwinForDateRange).
+// El RECLAMO lee fresco con UN intento de hasta 35 s (env REFUND_CLAIM_STATS_TIMEOUT_MS, 5–40 s) y ≤ 5 s de cola; las dos lecturas
+// del reclamo (período + rango) van en paralelo ⇒ lectura ≤ ~40 s y queda lugar para el crédito. No subirlo sin subir antes el corte
+// de nginx / ALB. ⚠️ Un reclamo NUNCA pasa `staleOk`: una lectura guardada no puede llegar a un pago.
+const _REFUND_CLAIM_STATS_TIMEOUT_MS = (() => { const t = Number(process.env.REFUND_CLAIM_STATS_TIMEOUT_MS); return Number.isFinite(t) && t >= 5000 && t <= 40000 ? t : 35000; })();
+const _REFUND_CLAIM_READ_OPTS = Object.freeze({ fresh: true, retryable: false, timeoutMs: _REFUND_CLAIM_STATS_TIMEOUT_MS, maxQueueWaitMs: 5000 });
+function _refundTierReadEarly(p) { // #133: el rango se pide en paralelo con el período; sin rechazos sueltos
+  return p.catch((e) => ({ success: false, error: (e && e.message) || String(e), totalGgr: 0 }));
+}
+
 app.get('/api/refunds/status', authMiddleware, async (req, res) => {
   try {
     const userId = req.user.userId;
@@ -9167,10 +9179,11 @@ app.get('/api/refunds/status', authMiddleware, async (req, res) => {
     // plataforma no responde para un período, ese netLoss queda en 0 (no se preview de más).
     const jgId = await _refundJgId(userId, username); // #129c: un nacido en jugaygana.io no se busca en la vieja
     const [dN, wN, mN, curN] = await Promise.all([
-      plat.getUserNetwinForDateRange(username, jgId, dailyFrom, dailyTo, 'refund-daily'),
-      plat.getUserNetwinForDateRange(username, jgId, weeklyFrom, weeklyTo, 'refund-weekly'),
-      plat.getUserNetwinForDateRange(username, jgId, monthlyFrom, monthlyTo, 'refund-monthly'),
-      plat.getUserNetwinForDateRange(username, jgId, curMonthFrom, curMonthTo, 'refund-tier')
+      // #133: solo MOSTRAR ⇒ la última lectura buena si la plataforma tarda (no $0). Los reclamos vuelven a leer fresco.
+      plat.getUserNetwinForDateRange(username, jgId, dailyFrom, dailyTo, 'refund-daily', { staleOk: true }),
+      plat.getUserNetwinForDateRange(username, jgId, weeklyFrom, weeklyTo, 'refund-weekly', { staleOk: true }),
+      plat.getUserNetwinForDateRange(username, jgId, monthlyFrom, monthlyTo, 'refund-monthly', { staleOk: true }),
+      plat.getUserNetwinForDateRange(username, jgId, curMonthFrom, curMonthTo, 'refund-tier', { staleOk: true })
     ]);
     const dailyNetLoss = dN.success ? Math.max(0, Number(dN.totalGgr) || 0) : 0;
     const weeklyNetLoss = wN.success ? Math.max(0, Number(wN.totalGgr) || 0) : 0;
@@ -9304,8 +9317,15 @@ app.post('/api/refunds/claim/daily', authMiddleware, async (req, res) => {
       const fromDate = new Date(fromEpoch * 1000);
       const toDate = new Date(toEpoch * 1000);
 
+      // #133: el rango (mes) se pide YA, en paralelo con el período (las dos lecturas en serie podían pasar los 60 s de nginx).
+      const tierRange = refundTierRangeForPeriodStart(dateStr);
+      const _tierP = _refundTierReadEarly(plat.getUserNetwinForDateRange(
+        username, jugayganaUserId,
+        new Date(tierRange.fromEpoch * 1000), new Date(tierRange.toEpoch * 1000),
+        'refund-tier', _REFUND_CLAIM_READ_OPTS
+      ));
       // NETWIN/GGR REAL del período (apostado − ganado), misma fuente que referidos.
-      const netRes = await plat.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, 'refund-daily');
+      const netRes = await plat.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, 'refund-daily', _REFUND_CLAIM_READ_OPTS); // #133: fresco, un intento
       if (!netRes.success) {
         logger.warn(`[REFUND] daily — no se pudo leer NETWIN de ${username}: ${netRes.error || 's/detalle'}`);
         return res.json({ success: false, message: 'No pudimos calcular tu pérdida en este momento (la plataforma está demorada). Probá en unos minutos.', canClaim: true });
@@ -9327,12 +9347,7 @@ app.post('/api/refunds/claim/daily', authMiddleware, async (req, res) => {
       // pertenece el día reembolsado (ayer) — misma regla que el semanal y que
       // muestra el status (ver refundTierRangeForPeriodStart).
       const tiers = await getRefundTiers();
-      const tierRange = refundTierRangeForPeriodStart(dateStr);
-      const tierRes = await plat.getUserNetwinForDateRange(
-        username, jugayganaUserId,
-        new Date(tierRange.fromEpoch * 1000), new Date(tierRange.toEpoch * 1000),
-        'refund-tier'
-      );
+      const tierRes = await _tierP; // #133: pedido arriba, en paralelo
       if (!tierRes.success) {
         logger.warn(`[REFUND] daily — no se pudo leer NETWIN mensual (rango) de ${username}: ${tierRes.error || 's/detalle'}`);
         return res.json({ success: false, message: 'No pudimos calcular tu rango en este momento (la plataforma está demorada). Probá en unos minutos.', canClaim: true });
@@ -9519,8 +9534,15 @@ app.post('/api/refunds/claim/weekly', authMiddleware, async (req, res) => {
       const fromDate = new Date(fromEpoch * 1000);
       const toDate = new Date(toEpoch * 1000);
 
+      // #133: el rango (mes del LUNES) se pide YA, en paralelo con el período (en serie podían pasar los 60 s de nginx).
+      const tierRange = refundTierRangeForPeriodStart(fromDateStr);
+      const _tierP = _refundTierReadEarly(plat.getUserNetwinForDateRange(
+        username, jugayganaUserId,
+        new Date(tierRange.fromEpoch * 1000), new Date(tierRange.toEpoch * 1000),
+        'refund-tier', _REFUND_CLAIM_READ_OPTS
+      ));
       // NETWIN/GGR REAL del período (apostado − ganado), misma fuente que referidos.
-      const netRes = await plat.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, 'refund-weekly');
+      const netRes = await plat.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, 'refund-weekly', _REFUND_CLAIM_READ_OPTS); // #133: fresco, un intento
       if (!netRes.success) {
         logger.warn(`[REFUND] weekly — no se pudo leer NETWIN de ${username}: ${netRes.error || 's/detalle'}`);
         return res.json({ success: false, message: 'No pudimos calcular tu pérdida en este momento (la plataforma está demorada). Probá en unos minutos.', canClaim: true });
@@ -9548,12 +9570,7 @@ app.post('/api/refunds/claim/weekly', authMiddleware, async (req, res) => {
       //    nuevo y descartaba toda la pérdida acumulada del mes anterior.
       // Misma regla que muestra el status (helper compartido con el diario).
       const tiers = await getRefundTiers();
-      const tierRange = refundTierRangeForPeriodStart(fromDateStr);
-      const tierRes = await plat.getUserNetwinForDateRange(
-        username, jugayganaUserId,
-        new Date(tierRange.fromEpoch * 1000), new Date(tierRange.toEpoch * 1000),
-        'refund-tier'
-      );
+      const tierRes = await _tierP; // #133: pedido arriba, en paralelo
       if (!tierRes.success) {
         logger.warn(`[REFUND] weekly — no se pudo leer NETWIN mensual (rango) de ${username}: ${tierRes.error || 's/detalle'}`);
         return res.json({ success: false, message: 'No pudimos calcular tu rango en este momento (la plataforma está demorada). Probá en unos minutos.', canClaim: true });
@@ -9729,7 +9746,7 @@ app.post('/api/refunds/claim/monthly', authMiddleware, async (req, res) => {
       const toDate = new Date(toEpoch * 1000);
 
       // NETWIN/GGR REAL del período (apostado − ganado), misma fuente que referidos.
-      const netRes = await plat.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, 'refund-monthly');
+      const netRes = await plat.getUserNetwinForDateRange(username, jugayganaUserId, fromDate, toDate, 'refund-monthly', _REFUND_CLAIM_READ_OPTS); // #133: fresco, un intento
       if (!netRes.success) {
         logger.warn(`[REFUND] monthly — no se pudo leer NETWIN de ${username}: ${netRes.error || 's/detalle'}`);
         return res.json({ success: false, message: 'No pudimos calcular tu pérdida en este momento (la plataforma está demorada). Probá en unos minutos.', canClaim: true });

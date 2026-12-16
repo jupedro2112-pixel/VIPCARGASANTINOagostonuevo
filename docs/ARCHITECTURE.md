@@ -313,6 +313,16 @@ NUNCA asumir respuesta inmediata; reusar estos clientes.
   es el candado atómico contra doble cobro; si el crédito falla se borra la reserva;
   ver #96). RefundClaim guarda `tier`. Config admin: `GET/POST /api/admin/refund-tiers`
   (reemplazó a refund-percents).
+  **#133 REEMBOLSO-LENTO (réplica #278 de BUFFALOGIROX) — lecturas, dos modos:** la PANTALLA (`/api/refunds/status`) pide las 4
+  lecturas con `{ staleOk: true }` → `plat.getUserNetwinForDateRange` contesta AL INSTANTE con la última lectura buena del MISMO
+  rango (jugaygana.io: `_statsLastGood` en `giroxService.getPlayerStats`; JUGAYGANA vieja: `_oldNwLastGood` en la fachada), la
+  refresca de fondo si tiene > 10 min (un intento de 50 s, pausa de 3 min tras un fallo) y, sin lectura guardada, lanza UNA lectura
+  larga por clave y espera ~18 s (si no llegó: `code:'pending'` ⇒ ese período se ve en $0 esa vez y la próxima apertura ya lo tiene).
+  Los RECLAMOS pasan `_REFUND_CLAIM_READ_OPTS` (`fresh`, `retryable:false`, 35 s — env `REFUND_CLAIM_STATS_TIMEOUT_MS`, 5–40 s —,
+  `maxQueueWaitMs: 5000`); en el diario y el semanal la lectura del rango (`refund-tier`) va EN PARALELO con la del período, y en un
+  mudado el tramo viejo y el de jugaygana.io también ⇒ lectura ≤ ~40 s y el crédito entra antes de los 60 s de nginx.
+  ⚠️ **Una lectura con `staleOk` NUNCA llega a un pago** (con `fresh` se ignora). Sin opts (cron de recordatorios, panel de
+  referidos) todo sigue igual que antes. No toca el motor de mudanza. Test: `node scripts/test-refund-slow.js`.
 - **Referidos** (#105, réplica #168-#175 del hermano): el link es
   `PUBLIC_BASE_URL/?ref=CODE` (`/linkreferido?ref=` redirige; va ANTES de la vanity
   `/:code`). La PWA guarda `?ref=` 30 días, lo deja FIJO en el registro

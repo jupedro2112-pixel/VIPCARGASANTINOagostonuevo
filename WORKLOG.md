@@ -6,6 +6,31 @@
 >
 > **Última actualización: 2026-12-15**
 
+## Sesión 2026-12-16
+
+### 133. ⏱️ Reembolsos — la pantalla muestra la última lectura buena (no $0) y el cobro, UN intento acotado — réplica #278 de BUFFALOGIROX
+
+**Problema (en la fuente):** a los jugadores que más juegan, la lectura del período entero (sobre todo el mes) tardaba más de 20 s:
+la pantalla `/api/refunds/status` mostraba $0 y el reclamo fallaba una y otra vez ("probá en unos minutos") o, con los reintentos,
+pasaba el corte de 60 s de nginx (el cliente veía "error" y la plata entraba igual).
+
+- **Pantalla = "stale ok":** las 4 lecturas del status (diario, semanal, mensual y el rango del mes en curso) van con
+  `{ staleOk: true }`. Con una lectura buena guardada del MISMO rango se contesta al instante; si tiene > 10 min se refresca de fondo
+  (un intento de 50 s; tras un fallo, pausa de 3 min por clave). Sin lectura guardada: UNA lectura larga por clave (50 s, sigue aunque
+  la pantalla ya haya contestado), la pantalla espera ~18 s y si no llegó contesta `pending` (ese período en $0 esa vez).
+- **Dos plataformas:** jugaygana.io lo resuelve en `giroxService.getPlayerStats` (port literal del #278: `staleOk`, `timeoutMs`,
+  `retryable`, `maxQueueWaitMs` hasta `_request` / `_acquireSlot`); la JUGAYGANA vieja, en la fachada (`_oldNwRead` en
+  `platform.js`, misma regla) + `timeoutMs` opcional en `referralRevenueService.getUserNetwinForDateRange` (sin él, los 30 s de
+  siempre). Para un mudado, el tramo viejo y el de jugaygana.io ahora se leen EN PARALELO (antes en serie). El corte #204 queda igual.
+- **Reclamos:** `_REFUND_CLAIM_READ_OPTS` = `fresh`, un intento, 35 s (env `REFUND_CLAIM_STATS_TIMEOUT_MS`, 5–40 s), ≤ 5 s de cola.
+  Diferencia con la fuente: acá el diario y el semanal leen además el RANGO del mes (`refund-tier`): se pide en paralelo con el
+  período (`_tierP`, se espera en el mismo lugar de antes) para que lectura + crédito entren en 60 s.
+- ⚠️ **Una lectura guardada NUNCA llega a un pago:** los reclamos no pasan `staleOk`, y con `fresh` se ignora. Sin opts (cron de
+  recordatorios de reembolso, panel de referidos, comisiones) todo igual que antes. No se tocó el motor de mudanza (solo la función
+  de lectura `getUserNetwinForDateRange` de la fachada).
+- Test nuevo `node scripts/test-refund-slow.js` (20 comprobaciones: girox, vieja, mudado y el cableado de server.js). Suite completa
+  OK salvo `test-sorteos-server.js` (falla B3 que ya estaba antes de este cambio).
+
 ## Sesión 2026-12-15
 
 ### 132. 🪪 CBU por DNI — hasta 3 CUENTAS ESPECIALES con tope diario / mensual y rotación (APAGADO de fábrica, dentro de #130) — réplica #244 de AUTOREEMBOLSOSjygactivo — admin-sw v67
