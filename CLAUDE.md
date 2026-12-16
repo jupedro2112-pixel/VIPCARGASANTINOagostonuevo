@@ -86,6 +86,9 @@ Deploy: AWS Elastic Beanstalk. Dominio público: vipcargas.com. Git user: jupedr
 
 ## Cosas que NO hay que romper (gotchas)
 
+- **Login sin clave fija (#136):** importar a un jugador de la JUGAYGANA vieja desde el login exige que JUGAYGANA confirme su clave
+  (`jugayganaService.loginAsUser`, `transient` ⇒ 503) y se guarda la REAL; una cuenta importada antes con "asd123" solo entra con esa
+  clave si JUGAYGANA la confirma. No volver a crear usuarios con una clave fija ni a aceptar "asd123" como atajo. Test: `node scripts/test-login-no-default.js`.
 - **Página del casino (#120):** se cambia en COMANDOS → `/sys_casino_url` (solo admin general; vacío = jugaygana44.bet). La PWA la pide en
   `GET /api/config/casino-url`. JUGAYGANA no tiene login automático al casino: solo cambia el link. Usar `getCasinoPlayUrl()`, nunca el
   dominio fijo. Test: `node scripts/test-casino-url.js`.
