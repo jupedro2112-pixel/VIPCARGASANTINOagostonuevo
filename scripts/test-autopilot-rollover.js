@@ -1,5 +1,5 @@
 // Test: el piloto automático crea lotes con bono que pasan la validación de _createNotifBatchFromBody.
-// Uso: node aptest.js <repo>
+// Uso: node scripts/test-autopilot-rollover.js
 const fs = require('fs');
 const assert = require('assert');
 const repo = process.argv[2] || require('path').join(__dirname, '..');
