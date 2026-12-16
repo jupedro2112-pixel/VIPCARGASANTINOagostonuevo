@@ -24421,7 +24421,9 @@ async function _createNotifBatchFromBody(body, user) {
     // bonus_multiplier). Con % modo agente no se usa (el cajero pone el suyo).
     let rolloverX = 0;
     if (giftType === 'fixed' || (giftType === 'percent' && applyMode === 'auto')) {
-      rolloverX = Number(b.rolloverX);
+      // Sin rollover informado = 0 (lo mismo que manda el panel con el campo vacío). Sin esto el piloto automático,
+      // que no lo manda, quedaba en "Error" en TODAS sus campañas con bono (incidente 2026-12-15).
+      rolloverX = (b.rolloverX == null || String(b.rolloverX).trim() === '') ? 0 : Number(b.rolloverX);
       if (!Number.isFinite(rolloverX) || rolloverX < 0 || rolloverX > 50) {
         return res.status(400).json({ error: 'El rollover debe ser un número entre 0 y 50 (0 = sin rollover).' });
       }
@@ -25262,7 +25264,7 @@ function _autopilotMonthItemsRaw(month, cfg) {
   const H = cfg.hours;
   const fill = (t) => String(t || '').replace(/\{h\}/g, String(H));
   const base = { mode: 'window', validHours: H, appOnly: cfg.appOnly, monthlyCap: cfg.cap, dailyCap: 1 };
-  const bono = (pct, title, message, extra) => Object.assign({}, base, { giftType: 'percent', amount: pct, applyMode: 'auto', applyScope: 'first', title: fill(title), message: fill(message) }, extra || {});
+  const bono = (pct, title, message, extra) => Object.assign({}, base, { giftType: 'percent', amount: pct, applyMode: 'auto', applyScope: 'first', rolloverX: 0, title: fill(title), message: fill(message) }, extra || {});
   const aviso = (title, message, extra) => Object.assign({}, base, { giftType: 'none', amount: 0, title: fill(title), message: fill(message) }, extra || {});
   const days = [];
   for (let d = 1; d <= daysIn; d++) {

@@ -8,6 +8,19 @@
 
 ## Sesión 2026-12-16
 
+### 134. 🤖 Cronograma — el PILOTO AUTOMÁTICO dejaba en "Error" todas sus campañas con bono
+
+**Incidente (VIPCARGAS, reportado por un encargado 2026-12-15):** en 🗓️ Cronograma, del 2 al 14-dic las campañas del piloto con
+bono (19:00 / 19:30 / 20:00) quedaron en rojo; los avisos sin regalo y lo cargado a mano salieron bien. **Causa:** el lote
+con % automático exige `rolloverX` (#263b) y el armador del piloto (`_autopilotMonthItemsRaw` → `bono()`) no lo mandaba:
+`Number(undefined)` = NaN ⇒ 400 "El rollover debe ser un número entre 0 y 50" en cada tanda. El panel manda 0 con el campo vacío.
+**Arreglo:** en `_createNotifBatchFromBody` un `rolloverX` ausente o vacío = 0 (igual que el panel; un valor inválido sigue dando
+error), y el piloto manda `rolloverX: 0` explícito. Lo primero también arregla las campañas YA programadas (el payload quedó
+guardado sin el campo): las que siguen en azul salen bien desde el despliegue; las rojas ya pasaron (no se reenvían solas).
+No cambia lotes armados a mano. Test: `node scripts/test-autopilot-rollover.js` (7 OK; con el código anterior falla).
+Revisado en las demás apps: BUFFALOGIROX y CARGASGIROX ya tomaban vacío = 0; giroxNARDO, SANTINO y PICAROJA no exigen rollover
+al % automático; el piloto de AUTOREEMBOLSOS solo manda avisos sin regalo.
+
 ### 133. ⏱️ Reembolsos — la pantalla muestra la última lectura buena (no $0) y el cobro, UN intento acotado — réplica #278 de BUFFALOGIROX
 
 **Problema (en la fuente):** a los jugadores que más juegan, la lectura del período entero (sobre todo el mes) tardaba más de 20 s:
