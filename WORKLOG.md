@@ -25,6 +25,8 @@
 - **Quedan:** el caso `rate_limited_local` tras un envío sin respuesta (el owner decidió dejarlo); una carga a mano en duda SIN transferencia en la
   bandeja no deja nada en el registro; entre mirar la transferencia y soltar el reclamo hay un instante sin candado.
 - Test: `node scripts/test-shared-ledger.js` (100). Panel v69.
+- **Segunda auditoría (aprobada: apagado, aviso y, tras unos días en aviso, frenar).** Últimos dos detalles: el MISMO comprobante mandado
+  dos veces cuenta como uno al anotar su COELSA, y "Soltar" solo libera reclamos de OTRAS apps (uno propio puede ser de una carga en duda).
 
 ### 137. 🔗 Registro compartido de transferencias entre apps (réplica del #251 / #251b / #251c de AUTOREEMBOLSOSjygactivo) — APAGADO de fábrica
 

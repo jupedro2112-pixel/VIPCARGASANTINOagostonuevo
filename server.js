@@ -28261,7 +28261,8 @@ async function _sharedNoteUnlinked(user, amount, forced = false) {
     const comps = await _sharedRecentReceipts(user.id, amount);
     const holders = [...new Set(comps.map((c) => _sharedNameHash(c.originHolder)).filter(Boolean))];
     if (holders.length) await sharedLedger.addUnlinked(app, { username: user.username, amount: Number(amount), holders });
-    const one = comps.length === 1 && comps[0].amount != null ? comps[0] : null, c = one && !forced ? sharedLedger.normCoelsa(one.coelsaCode) : null;
+    const cs = comps.map((x) => (x.amount != null ? sharedLedger.normCoelsa(x.coelsaCode) : null)); // el MISMO comprobante mandado dos veces cuenta como uno
+    const one = comps[0], c = !forced && cs.length && cs.every(Boolean) && new Set(cs).size === 1 ? cs[0] : null;
     if (!c) return;
     const r = await sharedLedger.markCharged(app, ['c:' + c], { amount: Number(amount), username: user.username, via: 'a mano (comprobante)', holder: _sharedNameHash(one.originHolder), chargedAt: new Date() });
     if (r.conflict) await _sharedAlertDouble(app, { movementId: 'comprobante', amount, matchedUserId: user.id, matchedUsername: user.username, fromName: one.originHolder }, r.conflict);
@@ -28391,7 +28392,9 @@ app.post('/api/admin/shared-ledger/release', authMiddleware, adminMiddleware, as
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Solo el administrador general.' });
     const m = await BankMovement.findOne({ movementId: String((req.body && req.body.movementId) || '') }).select('movementId provider coelsaCode').lean();
     if (!m) return res.status(404).json({ error: 'Transferencia no encontrada' });
-    let n = 0; for (const k of sharedLedger.transferKeys(m)) { const r = await sharedLedger.forceRelease(k); if (r.unavailable) return res.status(503).json({ error: r.error }); n += r.released; }
+    const held = await sharedLedger.lookup(_sharedApp(), sharedLedger.transferKeys(m)); // solo lo de OTRAS apps: un reclamo propio puede ser de una carga en duda
+    if (held.unavailable) return res.status(503).json({ error: held.error });
+    let n = 0; for (const h of held.rows) { const r = await sharedLedger.forceRelease(h._id); if (r.unavailable) return res.status(503).json({ error: r.error }); n += r.released; }
     const left = await sharedLedger.lookup(_sharedApp(), sharedLedger.transferKeys(m)); if (left.unavailable) return res.status(503).json({ error: left.error });
     if (!left.rows.length) await _sharedClearTaken(m.movementId); // #137b: también si la otra app ya la había soltado
     logger.warn(`[shared] ${req.user.username} soltó ${n} reclamo(s) de ${m.movementId}`);
